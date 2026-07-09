@@ -181,6 +181,129 @@
     // 暴露 Providers 配置表,方便使用者查看/扩展新的图源
     L.TileLayer.ChinaProvider.Providers = Providers;
 
+    // =========================================================
+    // 4. 坐标系转换工具(BD-09 / GCJ-02 / WGS-84 互转)
+    //
+    //    这是国内 GIS 开发通用的公开算法(社区俗称 eviltransform /
+    //    coordtransform,gcoord 等库用的都是同一套逻辑),用于在不同
+    //    图商坐标系之间做近似换算,方便你比较高德/天地图/百度三方
+    //    对同一实际地物点的定位差异。
+    //
+    //    注意: GCJ-02 → WGS-84 的转换本身是有精度损耗的"近似逆向"
+    //    (因为国测局没有公开这个加密算法的精确逆运算),所以三方一路
+    //    换算下来累积会有一定误差,这是国内地图生态本身的限制,
+    //    不是这套转换函数写错了。
+    // =========================================================
+    var PI = 3.1415926535897932384626;
+    var X_PI = PI * 3000.0 / 180.0;
+    var EARTH_A = 6378245.0;
+    var EARTH_EE = 0.00669342162296594323;
+
+    function isOutOfChina(lng, lat) {
+        return !(lng > 73.66 && lng < 135.05 && lat > 3.86 && lat < 53.55);
+    }
+
+    function transformLat(lng, lat) {
+        var ret = -100.0 + 2.0 * lng + 3.0 * lat + 0.2 * lat * lat + 0.1 * lng * lat + 0.2 * Math.sqrt(Math.abs(lng));
+        ret += (20.0 * Math.sin(6.0 * lng * PI) + 20.0 * Math.sin(2.0 * lng * PI)) * 2.0 / 3.0;
+        ret += (20.0 * Math.sin(lat * PI) + 40.0 * Math.sin(lat / 3.0 * PI)) * 2.0 / 3.0;
+        ret += (160.0 * Math.sin(lat / 12.0 * PI) + 320 * Math.sin(lat * PI / 30.0)) * 2.0 / 3.0;
+        return ret;
+    }
+
+    function transformLng(lng, lat) {
+        var ret = 300.0 + lng + 2.0 * lat + 0.1 * lng * lng + 0.1 * lng * lat + 0.1 * Math.sqrt(Math.abs(lng));
+        ret += (20.0 * Math.sin(6.0 * lng * PI) + 20.0 * Math.sin(2.0 * lng * PI)) * 2.0 / 3.0;
+        ret += (20.0 * Math.sin(lng * PI) + 40.0 * Math.sin(lng / 3.0 * PI)) * 2.0 / 3.0;
+        ret += (150.0 * Math.sin(lng / 12.0 * PI) + 300.0 * Math.sin(lng / 30.0 * PI)) * 2.0 / 3.0;
+        return ret;
+    }
+
+    // BD-09 -> GCJ-02 (百度坐标转高德/谷歌中国坐标)
+    function bd09ToGcj02(bdLng, bdLat) {
+        var x = bdLng - 0.0065;
+        var y = bdLat - 0.006;
+        var z = Math.sqrt(x * x + y * y) - 0.00002 * Math.sin(y * X_PI);
+        var theta = Math.atan2(y, x) - 0.000003 * Math.cos(x * X_PI);
+        return {
+            lng: z * Math.cos(theta),
+            lat: z * Math.sin(theta)
+        };
+    }
+
+    // GCJ-02 -> BD-09 (高德坐标转百度坐标)
+    function gcj02ToBd09(gcjLng, gcjLat) {
+        var z = Math.sqrt(gcjLng * gcjLng + gcjLat * gcjLat) + 0.00002 * Math.sin(gcjLat * X_PI);
+        var theta = Math.atan2(gcjLat, gcjLng) + 0.000003 * Math.cos(gcjLng * X_PI);
+        return {
+            lng: z * Math.cos(theta) + 0.0065,
+            lat: z * Math.sin(theta) + 0.006
+        };
+    }
+
+    // GCJ-02 -> WGS-84 (高德坐标转天地图/GPS原始坐标,近似逆向,有精度损耗)
+    function gcj02ToWgs84(gcjLng, gcjLat) {
+        if (isOutOfChina(gcjLng, gcjLat)) {
+            return { lng: gcjLng, lat: gcjLat };
+        }
+        var dLat = transformLat(gcjLng - 105.0, gcjLat - 35.0);
+        var dLng = transformLng(gcjLng - 105.0, gcjLat - 35.0);
+        var radLat = gcjLat / 180.0 * PI;
+        var magic = Math.sin(radLat);
+        magic = 1 - EARTH_EE * magic * magic;
+        var sqrtMagic = Math.sqrt(magic);
+        dLat = (dLat * 180.0) / ((EARTH_A * (1 - EARTH_EE)) / (magic * sqrtMagic) * PI);
+        dLng = (dLng * 180.0) / (EARTH_A / sqrtMagic * Math.cos(radLat) * PI);
+        var mgLat = gcjLat + dLat;
+        var mgLng = gcjLng + dLng;
+        return {
+            lng: gcjLng * 2 - mgLng,
+            lat: gcjLat * 2 - mgLat
+        };
+    }
+
+    // WGS-84 -> GCJ-02 (GPS原始坐标转高德坐标)
+    function wgs84ToGcj02(wgsLng, wgsLat) {
+        if (isOutOfChina(wgsLng, wgsLat)) {
+            return { lng: wgsLng, lat: wgsLat };
+        }
+        var dLat = transformLat(wgsLng - 105.0, wgsLat - 35.0);
+        var dLng = transformLng(wgsLng - 105.0, wgsLat - 35.0);
+        var radLat = wgsLat / 180.0 * PI;
+        var magic = Math.sin(radLat);
+        magic = 1 - EARTH_EE * magic * magic;
+        var sqrtMagic = Math.sqrt(magic);
+        dLat = (dLat * 180.0) / ((EARTH_A * (1 - EARTH_EE)) / (magic * sqrtMagic) * PI);
+        dLng = (dLng * 180.0) / (EARTH_A / sqrtMagic * Math.cos(radLat) * PI);
+        return {
+            lng: wgsLng + dLng,
+            lat: wgsLat + dLat
+        };
+    }
+
+    // 组合方法: BD-09 -> WGS-84 (百度坐标转GPS原始坐标,经过GCJ-02中转)
+    function bd09ToWgs84(bdLng, bdLat) {
+        var gcj = bd09ToGcj02(bdLng, bdLat);
+        return gcj02ToWgs84(gcj.lng, gcj.lat);
+    }
+
+    // 组合方法: WGS-84 -> BD-09 (GPS原始坐标转百度坐标,经过GCJ-02中转)
+    function wgs84ToBd09(wgsLng, wgsLat) {
+        var gcj = wgs84ToGcj02(wgsLng, wgsLat);
+        return gcj02ToBd09(gcj.lng, gcj.lat);
+    }
+
+    // 暴露给外部调用: L.ChinaCRSTransform.bd09ToGcj02(lng, lat) 等
+    // 统一返回 { lng, lat } 对象
+    L.ChinaCRSTransform = {
+        bd09ToGcj02: bd09ToGcj02,
+        gcj02ToBd09: gcj02ToBd09,
+        gcj02ToWgs84: gcj02ToWgs84,
+        wgs84ToGcj02: wgs84ToGcj02,
+        bd09ToWgs84: bd09ToWgs84,
+        wgs84ToBd09: wgs84ToBd09
+    };
+
     return L;
 
 }));
