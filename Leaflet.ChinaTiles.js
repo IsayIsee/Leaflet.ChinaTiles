@@ -5,7 +5,7 @@
  *
  * 依赖:
  *   - Leaflet >= 1.0
- *   - 百度地图源需要额外引入 Proj4Leaflet (仅用于 CRS 投影计算,本插件已手写百度专用 CRS,可不依赖 proj4)
+ *   - 百度地图源需要额外引入 Proj4Leaflet
  *
  * 使用示例见文件末尾注释
  */
@@ -85,6 +85,23 @@
             options: {
                 subdomains: '1234',
                 attribution: '&copy; AutoNavi (高德地图) 卫星图'
+            }
+        },
+
+        // ---------- 腾讯地图 ----------
+        // 说明: 腾讯地图坐标系同样是 GCJ-02(和高德一致),可以直接用标准
+        // L.CRS.EPSG3857,不需要像百度那样单独定义 CRS。
+        // 但瓦片编号是 TMS 规则(y轴方向与标准XYZ相反),需要 tms: true,
+        // 这一点和百度类似,漏掉同样会导致定位到错误的地理位置。
+        // 同样是直接调用腾讯地图内部瓦片接口,非官方开放平台合规接入方式,
+        // 商用请改用腾讯位置服务官方 API + Key。
+        'Tencent.Normal': {
+            url: 'https://rt{s}.map.gtimg.com/tile?z={z}&x={x}&y={y}&styleid=1',
+            options: {
+                subdomains: '0123',
+                attribution: '&copy; Tencent (腾讯地图)',
+                tileSize: 256,
+                tms: true
             }
         },
 
@@ -317,6 +334,11 @@
 
     var map = L.map('map', { crs: L.CRS.EPSG3857 }).setView([39.9, 116.4], 10);
     L.tileLayer.chinaProvider('AMap.Normal').addTo(map);
+
+1.5 腾讯地图(坐标系同为GCJ-02,用法和高德一致,同样无需key):
+
+    var map = L.map('map', { crs: L.CRS.EPSG3857 }).setView([39.9, 116.4], 10);
+    L.tileLayer.chinaProvider('Tencent.Normal').addTo(map);
 
 2. 天地图(必须传入自己申请的 key):
 
