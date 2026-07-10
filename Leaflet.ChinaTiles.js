@@ -52,36 +52,43 @@
     //    如果未检测到 L.Proj，本文件会打印错误并跳过百度 CRS 注册，
     //    高德 / 腾讯 / 天地图仍可正常使用。
     // =========================================================
-    if (typeof L.Proj === 'undefined') {
-        console.error('[Leaflet.ChinaTiles] 百度地图源需要 proj4 和 proj4leaflet 库，' +
-            '请在引入本文件之前先引入:\n' +
-            '  <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>\n' +
-            '  <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4leaflet/1.0.2/proj4leaflet.js"></script>');
-    } else {
-        L.CRS.Baidu = new L.Proj.CRS(
-            'EPSG:900913',
-            '+proj=merc +a=6378206 +b=6356584.314245179 +lat_ts=0.0 +lon_0=0.0 ' +
-            '+x_0=0 +y_0=0 +k=1.0 +units=m +nadgrids=@null +wktext +no_defs',
-            {
-                resolutions: (function () {
-                    // resolutions 数组含 21 项（索引 0~20，对应 zoom 0~20）。
-                    // 百度市区路网密集处实测能到 19-20 级，郊区/山区可能只有
-                    // 17-18 级有瓦片。
-                    var level = 21;
-                    var res = [];
-                    // zoom 0 时 1 个瓦片覆盖 2^18 * 256px = 约 40000km
-                    res[0] = Math.pow(2, 18);
-                    // 每放大一级，分辨率减半（用除法替代 Math.pow 避免重复计算）
-                    for (var i = 1; i < level; i++) {
-                        res[i] = res[i - 1] / 2;
-                    }
-                    return res;
-                })(),
-                origin: [0, 0],
-                bounds: L.bounds([20037508.342789244, 0], [0, 20037508.342789244])
+    // L.CRS.Baidu 采用懒加载: 只在代码首次访问时检查 proj4 并初始化,
+    // 避免只使用高德/腾讯/天地图的用户看到不必要的警告。
+    var _baiduCRS = null;
+    Object.defineProperty(L.CRS, 'Baidu', {
+        get: function () {
+            if (_baiduCRS) return _baiduCRS;
+            if (typeof L.Proj === 'undefined') {
+                throw new Error(
+                    '[Leaflet.ChinaTiles] 使用百度地图源需要 proj4 和 proj4leaflet 库。\n' +
+                    '请在引入本文件之前先引入:\n' +
+                    '  <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>\n' +
+                    '  <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4leaflet/1.0.2/proj4leaflet.js"></script>'
+                );
             }
-        );
-    }
+            _baiduCRS = new L.Proj.CRS(
+                'EPSG:900913',
+                '+proj=merc +a=6378206 +b=6356584.314245179 +lat_ts=0.0 +lon_0=0.0 ' +
+                '+x_0=0 +y_0=0 +k=1.0 +units=m +nadgrids=@null +wktext +no_defs',
+                {
+                    resolutions: (function () {
+                        var level = 21;
+                        var res = [];
+                        res[0] = Math.pow(2, 18);
+                        for (var i = 1; i < level; i++) {
+                            res[i] = res[i - 1] / 2;
+                        }
+                        return res;
+                    })(),
+                    origin: [0, 0],
+                    bounds: L.bounds([20037508.342789244, 0], [0, 20037508.342789244])
+                }
+            );
+            return _baiduCRS;
+        },
+        enumerable: true,
+        configurable: true
+    });
 
     // 百度瓦片图层: 有了上面精确定义的 CRS 之后，瓦片本身按标准
     // z/x/y 请求即可（配合 tms: true 翻转 Y 轴），不需要再手动翻转或偏移坐标。
