@@ -4,20 +4,22 @@
  * 支持: 高德 / 腾讯 / 天地图 / 百度
  * 选择自动保存到 localStorage，下次打开时复用
  *
- * 使用方式:
- *   var switcher = L.control.mapSourceSwitcher({
- *       tiandituKey: '你的天地图key',    // 可选，不传则不含天地图选项
- *       onMapRecreate: function(newMap) { // 百度切换时重建 map 的回调
- *           map = newMap;
- *           data_refresh();
- *       }
- *   }).addTo(map);
- *
  * 坐标系说明:
  *   - 后端 API 返回 GCJ-02 坐标
  *   - 高德/腾讯: GCJ-02，无需转换
  *   - 天地图:   WGS-84，需 GCJ-02 → WGS-84
  *   - 百度:     BD-09， 需 GCJ-02 → BD-09，且需重建 map (crs: L.CRS.Baidu)
+ *
+ * 使用方式:
+ *   var switcher = L.control.mapSourceSwitcher({
+ *       tiandituKeyLoader: function(callback) {
+ *           fetch('/api/tianditu-key')
+ *               .then(function(r) { return r.text(); })
+ *               .then(function(k) { callback(k); });
+ *       },
+ *       onMapRecreate: function(newMap) { map = newMap; redraw(); },
+ *       onSourceChange: function(map) { redraw(); }
+ *   }).addTo(map);
  *
  * 依赖:
  *   - Leaflet >= 1.0
@@ -38,28 +40,16 @@
 
     var STORAGE_KEY = 'leaflet_chinatiles_map_source';
 
-    // =========================================================
-    // 内置 CSS
-    // =========================================================
     function injectCSS() {
         if (document.getElementById('map-source-switcher-css')) return;
         var css = [
             '.leaflet-control-map-source { clear: none; }',
             '.leaflet-control-map-source select {',
-                'padding: 4px 6px;',
-                'border: 2px solid rgba(0,0,0,0.2);',
-                'border-radius: 4px;',
-                'background: #fff;',
-                'color: #333;',
-                'font-size: 12px;',
-                'font-family: "Microsoft YaHei","PingFang SC","Helvetica Neue",sans-serif;',
-                'cursor: pointer;',
-                'outline: none;',
-                'max-width: 90px;',
+                'padding: 4px 6px; border: 2px solid rgba(0,0,0,0.2); border-radius: 4px;',
+                'background: #fff; color: #333; font-size: 12px; cursor: pointer; outline: none;',
+                'max-width: 90px; font-family: "Microsoft YaHei","PingFang SC","Helvetica Neue",sans-serif;',
             '}',
-            '.leaflet-control-map-source select:hover {',
-                'border-color: rgba(0,0,0,0.4);',
-            '}'
+            '.leaflet-control-map-source select:hover { border-color: rgba(0,0,0,0.4); }'
         ].join('');
         var style = document.createElement('style');
         style.id = 'map-source-switcher-css';
@@ -67,25 +57,25 @@
         document.head.appendChild(style);
     }
 
-    // =========================================================
-    // 坐标转换缓存（避免每次创建 marker 都查 key）
-    // =========================================================
-
-    // 安全检查: 不访问 L.CRS.Baidu（避免触发 lazy getter throw），
-    // 直接检查 L.Proj（proj4leaflet 注入的）
     function getBaiduCRSSafe() {
-        try {
-            return typeof L.Proj !== 'undefined';
-        } catch(e) {
-            return false;
-        }
+        try { return typeof L.Proj !== 'undefined'; } catch(e) { return false; }
+    }
+
+    function getCoordConverter(fromCrs, toCrs) {
+        if (fromCrs === toCrs) return null;
+        var T = L.ChinaCRSTransform;
+        if (fromCrs === 'gcj02' && toCrs === 'wgs84') return function(lng, lat) { return T.gcj02ToWgs84(lng, lat); };
+        if (fromCrs === 'wgs84' && toCrs === 'gcj02') return function(lng, lat) { return T.wgs84ToGcj02(lng, lat); };
+        if (fromCrs === 'gcj02' && toCrs === 'bd09')  return function(lng, lat) { return T.gcj02ToBd09(lng, lat); };
+        if (fromCrs === 'bd09'  && toCrs === 'gcj02') return function(lng, lat) { return T.bd09ToGcj02(lng, lat); };
+        if (fromCrs === 'wgs84' && toCrs === 'bd09')  return function(lng, lat) { return T.wgs84ToBd09(lng, lat); };
+        if (fromCrs === 'bd09'  && toCrs === 'wgs84') return function(lng, lat) { return T.bd09ToWgs84(lng, lat); };
+        return null;
     }
 
     function buildSources(tiandituKey) {
-        var list = [
-            { key: 'AMap.Normal',    label: '高德',   crs: 'gcj02',  createLayer: function() { return L.tileLayer.chinaProvider('AMap.Normal',    { maxZoom: 20 }); }},
-            { key: 'Tencent.Normal', label: '腾讯',   crs: 'gcj02',  createLayer: function() { return L.tileLayer.chinaProvider('Tencent.Normal', { maxZoom: 20 }); }}
-        ];
+        var list = [];
+        // 天地图优先（无需 key 时不出现）
         if (tiandituKey) {
             list.push({ key: 'TianDiTu', label: '天地图', crs: 'wgs84', createLayer: function() {
                 return L.layerGroup([
@@ -94,7 +84,10 @@
                 ]);
             }});
         }
-        // 百度: getBaiduCRSSafe() check
+        list.push(
+            { key: 'AMap.Normal',    label: '高德', crs: 'gcj02', createLayer: function() { return L.tileLayer.chinaProvider('AMap.Normal',    { maxZoom: 20 }); }},
+            { key: 'Tencent.Normal', label: '腾讯', crs: 'gcj02', createLayer: function() { return L.tileLayer.chinaProvider('Tencent.Normal', { maxZoom: 20 }); }}
+        );
         if (getBaiduCRSSafe()) {
             list.push({ key: 'Baidu.Normal', label: '百度', crs: 'bd09', createLayer: function() {
                 return L.tileLayer.chinaProvider('Baidu.Normal');
@@ -103,25 +96,22 @@
         return list;
     }
 
-    // =========================================================
-    // 控件定义
-    // =========================================================
     L.Control.MapSourceSwitcher = L.Control.extend({
         options: {
             position: 'topleft',
             tiandituKey: null,
-            onMapRecreate: null   // function(newMap) — 百度切换时回调
+            tiandituKeyLoader: null,
+            onMapRecreate: null,     // 百度↔非百度切换时回调 (必然重建 map)
+            onSourceChange: null     // 非百度间切换时回调 (只换图层，不重建，用于重新转换 marker 坐标)
         },
 
         initialize: function (options) {
             L.setOptions(this, options);
             injectCSS();
-
-            this._sources = buildSources(this.options.tiandituKey);
-            this._layer = null;       // 当前 tile layer / layerGroup
-            this._featureGroups = []; // 注册的 featureGroup，百度切换时自动迁移
-
-            // 读取持久化选择
+            this._tiandituKey = this.options.tiandituKey || null;
+            this._tiandituKeyLoader = this.options.tiandituKeyLoader || null;
+            this._sources = buildSources(this._tiandituKey);
+            this._layer = null;
             var saved = localStorage.getItem(STORAGE_KEY);
             var validKeys = this._sources.map(function(s) { return s.key; });
             this._activeKey = (saved && validKeys.indexOf(saved) !== -1) ? saved : this._sources[0].key;
@@ -130,66 +120,85 @@
         onAdd: function (map) {
             this._map = map;
             var container = L.DomUtil.create('div', 'leaflet-control-map-source');
-            var select = L.DomUtil.create('select', '', container);
-
+            this._select = L.DomUtil.create('select', '', container);
             var self = this;
-            this._sources.forEach(function(src) {
-                var opt = L.DomUtil.create('option', '', select);
-                opt.value = src.key;
-                opt.textContent = src.label;
-                if (src.key === self._activeKey) opt.selected = true;
-            });
 
-            L.DomEvent.on(select, 'change', function(e) {
+            L.DomEvent.on(this._select, 'change', function(e) {
                 L.DomEvent.stopPropagation(e);
-                self.switchTo(select.value);
+                self.switchTo(self._select.value);
             });
             L.DomEvent.disableClickPropagation(container);
             L.DomEvent.disableScrollPropagation(container);
 
-            // 首次激活
-            var src = this._getSource(this._activeKey);
-            if (src.isBaidu) {
-                // 首次加载就是百度：先放一个占位 layer，等 initMap 里重建
-                this._layer = src.createLayer();
-                this._layer.addTo(map);
+            if (!this._tiandituKey && this._tiandituKeyLoader) {
+                this._renderSelect();
+                this._initDefaultLayer();
+                this._tiandituKeyLoader(function(loadedKey) {
+                    if (loadedKey) {
+                        self._tiandituKey = loadedKey;
+                        self._sources = buildSources(loadedKey);
+                        self._renderSelect();
+                        // 如果用户没有选择过（localStorage 为空）或之前选的是天地图，切到天地图
+                        var saved = localStorage.getItem(STORAGE_KEY);
+                        if (!saved || saved === 'TianDiTu') {
+                            self.switchTo('TianDiTu');
+                        }
+                    }
+                });
             } else {
-                this._layer = src.createLayer();
-                this._layer.addTo(map);
+                this._renderSelect();
+                this._initDefaultLayer();
             }
-
-            this._select = select;
             return container;
         },
 
-        _getSource: function(key) {
-            for (var i = 0; i < this._sources.length; i++) {
-                if (this._sources[i].key === key) return this._sources[i];
+        _renderSelect: function() {
+            var self = this;
+            while (this._select.firstChild) this._select.removeChild(this._select.firstChild);
+            this._sources.forEach(function(src) {
+                var opt = L.DomUtil.create('option', '', self._select);
+                opt.value = src.key;
+                opt.textContent = src.label;
+                if (src.key === self._activeKey) opt.selected = true;
+            });
+        },
+
+        _initDefaultLayer: function() {
+            var src = this._getSource(this._activeKey);
+            if (src && src.isBaidu) {
+                this._layer = src.createLayer();
+                this._pendingBaiduInit = true;
+                var self = this;
+                setTimeout(function() {
+                    if (self._pendingBaiduInit) { self._pendingBaiduInit = false; self._rebuildMap(self._activeKey); }
+                }, 0);
+            } else if (src) {
+                this._layer = src.createLayer();
+                this._layer.addTo(this._map);
             }
+        },
+
+        _getSource: function(key) {
+            for (var i = 0; i < this._sources.length; i++) { if (this._sources[i].key === key) return this._sources[i]; }
             return this._sources[0];
         },
 
-        /**
-         * 切换到指定地图源
-         * @param {String} key
-         */
         switchTo: function (key) {
             if (key === this._activeKey) return;
             var src = this._getSource(key);
             if (!src) return;
 
-            var wasBaidu = this._getSource(this._activeKey).isBaidu;
+            var prevSrc = this._getSource(this._activeKey);
+            var wasBaidu = prevSrc && prevSrc.isBaidu;
             var isBaidu  = src.isBaidu;
 
             if (wasBaidu || isBaidu) {
-                // 百度 ↔ 非百度：需要重建 map
+                // 仅百度 ↔ 非百度时需要重建 map（百度用 L.CRS.Baidu，其他用 EPSG:3857）
                 this._rebuildMap(key);
             } else {
-                // 非百度之间切换：只换 tile layer
-                // 延迟执行，让 select 的原生 change 行为先完成，避免 select 重置
-                var self = this;
-                var oldLayer = this._layer;
-                var newLayer = src.createLayer();
+                // 高德/腾讯/天地图都使用 EPSG:3857，只需换瓦片图层 + 通知模板重绘
+                var self = this, oldLayer = this._layer, newLayer;
+                try { newLayer = src.createLayer(); } catch(e) { console.error('[MapSourceSwitcher]', e); return; }
                 this._activeKey = key;
                 localStorage.setItem(STORAGE_KEY, key);
                 if (this._select) this._select.value = key;
@@ -197,132 +206,68 @@
                     if (oldLayer) self._map.removeLayer(oldLayer);
                     self._layer = newLayer;
                     self._layer.addTo(self._map);
+                    // 通知模板：坐标系变化，需要重新转换 marker/折线坐标
+                    if (typeof self.options.onSourceChange === 'function') {
+                        self.options.onSourceChange(self._map);
+                    }
                 }, 0);
             }
         },
 
-        /**
-         * 百度切换时重建地图
-         */
         _rebuildMap: function (newKey) {
-            var oldMap = this._map;
-            var newSrc = this._getSource(newKey);
+            var oldMap = this._map, newSrc = this._getSource(newKey);
+            if (!newSrc) return;
+            var oldZoom = oldMap.getZoom(), container = oldMap.getContainer();
+
+            // 保存控件容器
+            var controlContainer = this.getContainer(), controlParent = controlContainer && controlContainer.parentNode;
+            if (controlParent) controlParent.removeChild(controlContainer);
+
+            // 转换视野中心：获取旧地图的实际中心，按旧→新坐标系转换
+            var prevSrc = this._getSource(this._activeKey);
+            var oldCrs = prevSrc ? prevSrc.crs : 'gcj02', newCrs = newSrc.crs;
             var oldCenter = oldMap.getCenter();
-            var oldZoom   = oldMap.getZoom();
-            var container = oldMap.getContainer();
+            var convert = getCoordConverter(oldCrs, newCrs) || function(l, a) { return {lng:l, lat:a}; };
+            var center = convert(oldCenter.lng, oldCenter.lat);
 
-            // 1. 从旧地图剥离所有 featureGroup
-            var groups = this._featureGroups.slice();
-            groups.forEach(function(g) {
-                if (g && oldMap.hasLayer(g)) oldMap.removeLayer(g);
-            });
-
-            // 2. 坐标转换: GCJ-02 ↔ BD-09
-            var convert;
-            if (newSrc.isBaidu) {
-                convert = function(lng, lat) { return L.ChinaCRSTransform.gcj02ToBd09(lng, lat); };
-            } else {
-                convert = function(lng, lat) { return L.ChinaCRSTransform.bd09ToGcj02(lng, lat); };
-            }
-
-            // 转换视野中心
-            var c = convert(oldCenter.lng, oldCenter.lat);
-
-            // 转换所有 featureGroup 中的 marker 坐标
-            groups.forEach(function(g) {
-                if (!g) return;
-                g.eachLayer(function(layer) {
-                    if (layer.getLatLng && layer.setLatLng) {
-                        var ll = layer.getLatLng();
-                        var nc = convert(ll.lng, ll.lat);
-                        layer.setLatLng([nc.lat, nc.lng]);
-                    }
-                });
-            });
-
-            // 3. 移除旧图层
+            // 销毁旧地图（及其上所有 layers）
             if (this._layer) oldMap.removeLayer(this._layer);
-
-            // 4. 销毁旧地图
             oldMap.remove();
 
-            // 5. 创建新地图
-            var mapOpts = { zoom: oldZoom, center: [c.lat, c.lng], zoomControl: false };
+            // 创建新地图
+            var mapOpts = { zoom: oldZoom, center: [center.lat, center.lng], zoomControl: false };
             if (newSrc.isBaidu) mapOpts.crs = L.CRS.Baidu;
-
             var newMap = L.map(container, mapOpts);
 
-            // 6. 创建新图层
-            this._layer = newSrc.createLayer();
-            this._layer.addTo(newMap);
-
-            // 7. 重新添加 featureGroup
-            groups.forEach(function(g) {
-                if (g) newMap.addLayer(g);
-            });
-
-            // 8. 重加基础控件（scale, zoom 等）
-            //    注意: 这些控件在 initMap 中创建，回调中模板会重新添加
-            //    这里只处理 tile layer 和 featureGroup 的迁移
-
-            // 9. 更新引用
             this._map = newMap;
             this._activeKey = newKey;
             localStorage.setItem(STORAGE_KEY, newKey);
             if (this._select) this._select.value = newKey;
 
-            // 10. 触发回调，让模板重加控件并更新 map 变量
-            if (typeof this.options.onMapRecreate === 'function') {
-                this.options.onMapRecreate(newMap);
+            this._layer = newSrc.createLayer();
+            this._layer.addTo(newMap);
+
+            if (controlContainer) {
+                newMap._controlCorners[this.options.position].appendChild(controlContainer);
             }
 
-            // 11. 清理旧地图 DOM 残留
-            // L.map 的 remove() 已经处理了，这里不需要额外操作
+            // 触发模板重绘——全部 marker/折线基于原始 GCJ-02 + toMapCoords(newCrs)
+            if (typeof this.options.onMapRecreate === 'function') this.options.onMapRecreate(newMap);
         },
 
-        /**
-         * 将后端 API 返回的 GCJ-02 坐标转换为当前地图源坐标系
-         * @param {Number} gcjLng - GCJ-02 经度
-         * @param {Number} gcjLat - GCJ-02 纬度
-         * @returns {{lng: Number, lat: Number}}
-         */
         toMapCoords: function (gcjLng, gcjLat) {
-            var crs = this._getSource(this._activeKey).crs;
-            if (crs === 'gcj02') {
-                return { lng: gcjLng, lat: gcjLat };
-            } else if (crs === 'wgs84') {
-                return L.ChinaCRSTransform.gcj02ToWgs84(gcjLng, gcjLat);
-            } else if (crs === 'bd09') {
-                return L.ChinaCRSTransform.gcj02ToBd09(gcjLng, gcjLat);
-            }
+            var src = this._getSource(this._activeKey);
+            if (!src) return { lng: gcjLng, lat: gcjLat };
+            var crs = src.crs;
+            if (crs === 'wgs84') return L.ChinaCRSTransform.gcj02ToWgs84(gcjLng, gcjLat);
+            if (crs === 'bd09')  return L.ChinaCRSTransform.gcj02ToBd09(gcjLng, gcjLat);
             return { lng: gcjLng, lat: gcjLat };
-        },
-
-        /**
-         * 注册 featureGroup，百度切换时自动迁移坐标
-         * @param {L.FeatureGroup} group
-         */
-        registerFeatureGroup: function (group) {
-            if (group && this._featureGroups.indexOf(group) === -1) {
-                this._featureGroups.push(group);
-            }
-        },
-
-        /**
-         * 注销 featureGroup
-         */
-        unregisterFeatureGroup: function (group) {
-            var idx = this._featureGroups.indexOf(group);
-            if (idx !== -1) this._featureGroups.splice(idx, 1);
         },
 
         getActiveKey: function () { return this._activeKey; },
         getMap:       function () { return this._map; }
     });
 
-    L.control.mapSourceSwitcher = function (options) {
-        return new L.Control.MapSourceSwitcher(options);
-    };
-
+    L.control.mapSourceSwitcher = function (options) { return new L.Control.MapSourceSwitcher(options); };
     return L;
 }));

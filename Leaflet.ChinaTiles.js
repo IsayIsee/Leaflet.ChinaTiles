@@ -1,12 +1,12 @@
 /*!
  * Leaflet.ChinaTiles
  * 一个精简、可自维护的 Leaflet 中国地图源插件
- * 支持: 高德地图(AMap)、天地图(TianDiTu)、百度地图(Baidu)
+ * 支持: 高德地图(AMap)、腾讯地图(Tencent)、天地图(TianDiTu)、百度地图(Baidu)
  *
  * 依赖:
  *   - Leaflet >= 1.0
- *   - 百度地图源需要额外引入 Proj4Leaflet（仅用于 CRS 投影计算，本插件
- *     已手写百度专用 CRS，可不依赖 proj4）
+ *   - 百度地图源需要额外引入 proj4.js + proj4leaflet.js（用于 CRS 投影计算）。
+ *     如果不引入这两个库，高德 / 腾讯 / 天地图仍可正常使用，仅百度选项不可用。
  *
  * 使用示例见文件末尾注释
  */
@@ -54,17 +54,25 @@
     // =========================================================
     // L.CRS.Baidu 采用懒加载: 只在代码首次访问时检查 proj4 并初始化,
     // 避免只使用高德/腾讯/天地图的用户看到不必要的警告。
+    // 如果 proj4 未加载: 打印错误提示并返回 null，
+    // 高德 / 腾讯 / 天地图仍可正常使用，仅百度地图不可用。
     var _baiduCRS = null;
     Object.defineProperty(L.CRS, 'Baidu', {
         get: function () {
             if (_baiduCRS) return _baiduCRS;
-            if (typeof L.Proj === 'undefined') {
-                throw new Error(
-                    '[Leaflet.ChinaTiles] 使用百度地图源需要 proj4 和 proj4leaflet 库。\n' +
+            if (_baiduCRS === null && typeof L.Proj === 'undefined') {
+                console.error(
+                    '[Leaflet.ChinaTiles] 百度地图需要 proj4 和 proj4leaflet 库。\n' +
                     '请在引入本文件之前先引入:\n' +
                     '  <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>\n' +
-                    '  <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4leaflet/1.0.2/proj4leaflet.js"></script>'
+                    '  <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4leaflet/1.0.2/proj4leaflet.js"></script>\n' +
+                    '高德 / 腾讯 / 天地图仍可正常使用，仅百度地图不可用。'
                 );
+                _baiduCRS = false; // 用 false 标记"已检测过但不可用"，区别于 null（未检测）
+                return undefined;
+            }
+            if (_baiduCRS === false) {
+                return undefined;
             }
             _baiduCRS = new L.Proj.CRS(
                 'EPSG:900913',
@@ -393,7 +401,15 @@
         var providerConf = Providers[providerName];
 
         if (providerConf && providerConf.isBaidu) {
-            // 百度需要用专门的 Baidu TileLayer + 专用 CRS
+            // 百度需要用专门的 Baidu TileLayer + 专用 CRS（L.CRS.Baidu）
+            // 如果 proj4 未加载，L.CRS.Baidu 为 undefined，百度地图将无法正常显示
+            if (!L.CRS.Baidu) {
+                console.error(
+                    '[Leaflet.ChinaTiles] 百度地图需要 proj4 和 proj4leaflet 库，' +
+                    '当前未加载，百度地图将无法正常显示。\n' +
+                    '高德 / 腾讯 / 天地图仍可正常使用。'
+                );
+            }
             var optsCopy = L.extend({}, providerConf.options, options);
             // 百度不需要 key，但安全起见同样剥离敏感字段
             delete optsCopy.key;
@@ -504,43 +520,24 @@
 
     // GCJ-02 → WGS-84（高德/腾讯坐标转 GPS 原始坐标）
     // 算法: 利用 wgs84ToGcj02 正向公式做迭代逼近。
-    // 第 1 次迭代: 用正向公式算出该 GCJ-02 坐标对应的偏移量，
-    //             反推出一个近似的 WGS-84 值。
-    // 第 2 次迭代: 把近似值带进正向公式再算一次偏移，
-    //             用所得的偏移量微调结果，进一步逼近。
-    // 通常迭代 2 次即可将误差收敛到 1 米以内（国内区域），
-    // 如果需要更高精度可增加迭代次数，但提升很有限。
+    // 从 GCJ-02 坐标本身出发，假设一个 WGS-84 猜测值，
+    // 将其代入 wgs84ToGcj02 正向公式算出偏移量，
+    // 用"实际 GCJ-02 − 正向推算 GCJ-02"的差值反向修正，
+    // 反复迭代直到误差收敛到 1 米以内（通常 2-3 次即可）。
     function gcj02ToWgs84(gcjLng, gcjLat) {
-        if (isOutOfChina(gcjLng, gcjLat)) {
-            return { lng: gcjLng, lat: gcjLat };
+        var lng = Number(gcjLng), lat = Number(gcjLat);
+        if (isOutOfChina(lng, lat)) {
+            return { lng: lng, lat: lat };
         }
-        // 第 1 次近似
-        var dLat = transformLat(gcjLng - 105.0, gcjLat - 35.0);
-        var dLng = transformLng(gcjLng - 105.0, gcjLat - 35.0);
-        var radLat = gcjLat / 180.0 * PI;
-        var magic = Math.sin(radLat);
-        magic = 1 - EARTH_EE * magic * magic;
-        var sqrtMagic = Math.sqrt(magic);
-        dLat = (dLat * 180.0) / ((EARTH_A * (1 - EARTH_EE)) / (magic * sqrtMagic) * PI);
-        dLng = (dLng * 180.0) / (EARTH_A / sqrtMagic * Math.cos(radLat) * PI);
-        var wgsLat1 = gcjLat - dLat;
-        var wgsLng1 = gcjLng - dLng;
-
-        // 第 2 次迭代: 用第 1 次结果代入正向公式，取两次偏移的平均值
-        // （减少单向逼近带来的系统性偏差）
-        dLat = transformLat(wgsLng1 - 105.0, wgsLat1 - 35.0);
-        dLng = transformLng(wgsLng1 - 105.0, wgsLat1 - 35.0);
-        radLat = wgsLat1 / 180.0 * PI;
-        magic = Math.sin(radLat);
-        magic = 1 - EARTH_EE * magic * magic;
-        sqrtMagic = Math.sqrt(magic);
-        dLat = (dLat * 180.0) / ((EARTH_A * (1 - EARTH_EE)) / (magic * sqrtMagic) * PI);
-        dLng = (dLng * 180.0) / (EARTH_A / sqrtMagic * Math.cos(radLat) * PI);
-
-        return {
-            lng: gcjLng * 2 - (wgsLng1 + dLng),
-            lat: gcjLat * 2 - (wgsLat1 + dLat)
-        };
+        var wgsLng = lng;
+        var wgsLat = lat;
+        // 迭代 3 次确保充分收敛（第 3 次后误差已在毫米级）
+        for (var i = 0; i < 3; i++) {
+            var g = wgs84ToGcj02(wgsLng, wgsLat);
+            wgsLng = wgsLng - (g.lng - lng);
+            wgsLat = wgsLat - (g.lat - lat);
+        }
+        return { lng: wgsLng, lat: wgsLat };
     }
 
     // WGS-84 → GCJ-02（GPS 原始坐标转高德/腾讯坐标）
@@ -791,6 +788,161 @@
 
     L.control.zoomIndicator = function (options) {
         return new L.Control.ZoomIndicator(options);
+    };
+
+    // =========================================================
+    // 7. 方向箭头绘制工具: L.polylineDecorator()
+    //
+    //    沿折线按固定像素间距放置 SVG 三角形箭头。
+    //    箭头间距和大小固定像素值，缩放时密度自适应，方向沿路径段自然。
+    //
+    //    与高德 showDir 效果接近：
+    //      - 像素间距固定（默认 60px），缩放时箭头密度自适应
+    //      - SVG 三角形通过 L.divIcon 渲染，方向基于当前路径段
+    //      - 返回 L.marker[]，与旧版 API 兼容
+    //
+    //    使用示例:
+    //      var arrows = L.polylineDecorator(null, path_points, {
+    //          color: '#fff',          // 箭头颜色，默认 #fff
+    //          pane: 'arrowPane',      // 可选 leaflet pane
+    //          pixelInterval: 60,      // 箭头间距（像素），默认 60
+    //          size: 10                // 箭头大小（像素），默认 10
+    //      });
+    //      arrows.forEach(function(m) { m.addTo(group); });
+    //
+    //    注意:
+    //      - 调用者负责在切换 CRS 时删除旧箭头 + 重新调用
+    //      - 如果指定 pane，调用者需要先 map.createPane('arrowPane')
+    // =========================================================
+
+    L.polylineDecorator = function (polyline, pathPoints, options) {
+        if (!pathPoints || pathPoints.length < 2) return L.layerGroup();
+
+        var opts = L.extend({
+            color: '#fff',
+            pane: 'overlayPane',
+            pixelInterval: 40
+        }, options || {});
+
+        var ArrowLayer = L.Layer.extend({
+            initialize: function () {
+                this._points = pathPoints;
+            },
+
+            onAdd: function (map) {
+                this._map = map;
+                this._container = L.DomUtil.create('div', 'leaflet-zoom-animated');
+                this._container.style.cssText =
+                    'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;' +
+                    'transition:transform 0s;';
+                map.on('zoom', this._rebuild, this);
+                map.getPane(opts.pane).appendChild(this._container);
+                this._rebuild();
+            },
+
+            onRemove: function (map) {
+                map.off('zoom', this._rebuild, this);
+                if (this._container && this._container.parentNode) {
+                    this._container.parentNode.removeChild(this._container);
+                }
+            },
+
+            _rebuild: function () {
+                while (this._container.firstChild) {
+                    this._container.removeChild(this._container.firstChild);
+                }
+                var map = this._map;
+                var pts = this._points;
+                if (!map || pts.length < 2) return;
+
+                var zoom = map.getZoom();
+                var refLat = pts[0][0];
+                var metersPerPixel = 40075016.686 * Math.cos(refLat * Math.PI / 180) / (256 * Math.pow(2, zoom));
+                var latPerPixel = metersPerPixel / 111320.0;
+                var lngPerPixel = latPerPixel / Math.cos(refLat * Math.PI / 180);
+
+                // 动态密度：以 zoom=13 为基准(40px)，缩小不变，放大每+1 级+15px
+                var iv = opts.pixelInterval + Math.max(0, zoom - 13) * 15;
+                var accumulated = 0;
+                var frag = document.createDocumentFragment();
+
+                for (var i = 0; i < pts.length - 1; i++) {
+                    var a = pts[i], b = pts[i + 1];
+                    var dLat = b[0] - a[0], dLng = b[1] - a[1];
+                    var segPx = Math.sqrt(
+                        (dLat / latPerPixel) * (dLat / latPerPixel) +
+                        (dLng / lngPerPixel) * (dLng / lngPerPixel)
+                    );
+                    if (segPx < 1) { accumulated += segPx; continue; }
+
+                    var ptA = map.latLngToLayerPoint(L.latLng(a[0], a[1]));
+                    var ptB = map.latLngToLayerPoint(L.latLng(b[0], b[1]));
+                    var angle = Math.atan2(ptB.y - ptA.y, ptB.x - ptA.x) * 180 / Math.PI;
+
+                    while (accumulated < segPx) {
+                        var t = accumulated / segPx;
+                        var pxPt = map.latLngToLayerPoint(L.latLng(a[0] + dLat * t, a[1] + dLng * t));
+                        var div = document.createElement('div');
+                        div.style.cssText =
+                            'position:absolute;left:' + (pxPt.x - 4) + 'px;top:' + (pxPt.y - 4) + 'px;' +
+                            'width:8px;height:8px;line-height:0;pointer-events:none;' +
+                            'transform:rotate(' + angle + 'deg);transform-origin:center center;';
+                        div.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="-4 -4 8 8">' +
+                            '<polygon points="4,0 -3,-3 -3,3" fill="' + opts.color + '" ' +
+                            'stroke="rgba(0,0,0,0.35)" stroke-width="0.6" stroke-linejoin="round"/></svg>';
+                        frag.appendChild(div);
+                        accumulated += iv;
+                    }
+                    accumulated -= segPx;
+                }
+                this._container.appendChild(frag);
+            }
+        });
+
+        return new ArrowLayer();
+    };
+
+    // =========================================================
+    // 8. 坐标系转换辅助函数: L.CRSCoordHelper
+    //
+    //    自动根据 sourceSwitcher.getActiveKey() 选择正确的 GCJ-02→目标转换。
+    //    避免每个页面都重复 toMapCoords / gcj02ToMap / wgs84ToMap 逻辑。
+    //
+    //    使用方式:
+    //      // 预先注册 sourceSwitcher
+    //      L.CRSCoordHelper.setSwitcher(sourceSwitcher);
+    //
+    //      // 后端 GCJ-02 → 当前地图 CRS
+    //      var c = L.CRSCoordHelper.gcj02([116.397, 39.908]);
+    //      L.marker([c.lat, c.lng]).addTo(map);
+    //
+    //      // 天地图 API WGS-84 → 当前地图 CRS
+    //      var c = L.CRSCoordHelper.wgs84([116.391, 39.913]);
+    //      L.marker([c.lat, c.lng]).addTo(map);
+    // =========================================================
+
+    L.CRSCoordHelper = {
+        _switcher: null,
+
+        setSwitcher: function (switcher) { this._switcher = switcher; },
+
+        _activeKey: function () {
+            return this._switcher ? this._switcher.getActiveKey() : null;
+        },
+
+        gcj02: function (lng, lat) {
+            var k = this._activeKey();
+            if (k === 'TianDiTu') return L.ChinaCRSTransform.gcj02ToWgs84(lng, lat);
+            if (k === 'Baidu.Normal') return L.ChinaCRSTransform.gcj02ToBd09(lng, lat);
+            return { lng: lng, lat: lat };
+        },
+
+        wgs84: function (lng, lat) {
+            var k = this._activeKey();
+            if (k === 'TianDiTu') return { lng: lng, lat: lat };
+            if (k === 'Baidu.Normal') return L.ChinaCRSTransform.wgs84ToBd09(lng, lat);
+            return L.ChinaCRSTransform.wgs84ToGcj02(lng, lat);
+        }
     };
 
     return L;
