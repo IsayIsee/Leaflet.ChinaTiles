@@ -1,0 +1,14 @@
+# 临时文件目录（仅保留占位文件）
+tmp/*
+!tmp/.gitkeep
+
+# Node
+node_modules/
+npm-debug.log*
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

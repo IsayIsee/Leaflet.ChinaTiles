@@ -3,6 +3,12 @@
  * 一个精简、可自维护的 Leaflet 中国地图源插件
  * 支持: 高德地图(AMap)、腾讯地图(Tencent)、天地图(TianDiTu)、百度地图(Baidu)
  *
+ * Copyright (C) 2026 Zhan Kui <solin.zhan@gmail.com>
+ *
+ * 本文件属于 Leaflet.ChinaTiles 项目，依据 GNU Affero General Public License
+ * v3.0（AGPL-3.0）授权，详见项目根目录 LICENSE 文件。
+ * 本程序按"现状"提供，不附带任何明示或暗示的担保。
+ *
  * 依赖:
  *   - Leaflet >= 1.0
  *   - 百度地图源需要额外引入 proj4.js + proj4leaflet.js（用于 CRS 投影计算）。
@@ -797,18 +803,17 @@
     //    箭头间距和大小固定像素值，缩放时密度自适应，方向沿路径段自然。
     //
     //    与高德 showDir 效果接近：
-    //      - 像素间距固定（默认 60px），缩放时箭头密度自适应
-    //      - SVG 三角形通过 L.divIcon 渲染，方向基于当前路径段
-    //      - 返回 L.marker[]，与旧版 API 兼容
+    //      - 基准像素间距 40px，zoom 超过 13 后每级 +15px，缩放时箭头密度自适应
+    //      - SVG 三角形通过绝对定位 div 渲染，方向基于当前路径段
+    //      - 返回单个 L.Layer 实例（ArrowLayer），可直接 addTo(map)
     //
     //    使用示例:
     //      var arrows = L.polylineDecorator(null, path_points, {
     //          color: '#fff',          // 箭头颜色，默认 #fff
     //          pane: 'arrowPane',      // 可选 leaflet pane
-    //          pixelInterval: 60,      // 箭头间距（像素），默认 60
-    //          size: 10                // 箭头大小（像素），默认 10
+    //          pixelInterval: 40       // 基准箭头间距（像素），默认 40
     //      });
-    //      arrows.forEach(function(m) { m.addTo(group); });
+    //      arrows.addTo(map);
     //
     //    注意:
     //      - 调用者负责在切换 CRS 时删除旧箭头 + 重新调用
@@ -913,11 +918,11 @@
     //      L.CRSCoordHelper.setSwitcher(sourceSwitcher);
     //
     //      // 后端 GCJ-02 → 当前地图 CRS
-    //      var c = L.CRSCoordHelper.gcj02([116.397, 39.908]);
+    //      var c = L.CRSCoordHelper.gcj02(116.397, 39.908);
     //      L.marker([c.lat, c.lng]).addTo(map);
     //
     //      // 天地图 API WGS-84 → 当前地图 CRS
-    //      var c = L.CRSCoordHelper.wgs84([116.391, 39.913]);
+    //      var c = L.CRSCoordHelper.wgs84(116.391, 39.913);
     //      L.marker([c.lat, c.lng]).addTo(map);
     // =========================================================
 

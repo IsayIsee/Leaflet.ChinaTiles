@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>中国地图坐标系测试工具</title>
+<link rel="stylesheet" href="../vendor/leaflet/leaflet.css" />
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, sans-serif; }
+  #tabs {
+    display: flex;
+    background: #222;
+  }
+  #tabs button {
+    flex: 1;
+    padding: 12px;
+    background: #222;
+    color: #ccc;
+    border: none;
+    border-bottom: 3px solid transparent;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  #tabs button.active {
+    color: #fff;
+    border-bottom-color: #4CAF50;
+    background: #333;
+  }
+  .bar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 8px 12px;
+    background: #f2f2f2;
+    border-bottom: 1px solid #ddd;
+    flex-wrap: wrap;
+  }
+  .bar input, .bar select {
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+  .bar button {
+    padding: 6px 14px;
+    cursor: pointer;
+  }
+  #tiandituKey { flex: 1; min-width: 120px; }
+  #coordInput { width: 220px; }
+  .bar-label { font-size: 13px; white-space: nowrap; color: #333; }
+  #coordMsg {
+    font-size: 12px;
+    color: #c0392b;
+    white-space: nowrap;
+  }
+  #mapWrap {
+    position: relative;
+    height: calc(100% - 132px);
+  }
+  .mapPane {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: none;
+  }
+  .mapPane.active { display: block; }
+
+  /* 探测结果表格样式 */
+  .probe-ok { color: #27ae60; font-weight: bold; }
+  .probe-fail { color: #e74c3c; }
+  .probe-timeout { color: #e67e22; text-decoration: underline; }
+  .probe-result-item { min-width: 200px; }
+  .probe-result-item b { display: block; margin-bottom: 2px; }
+  .probe-result-item .detail { color: #666; font-size: 11px; font-family: monospace; }
+  .probe-result-item .hint { color: #888; font-size: 11px; font-style: italic; }
+</style>
+</head>
+<body>
+
+<div id="tabs">
+  <button data-pane="amap" class="active">高德 AMap (GCJ-02)</button>
+  <button data-pane="tencent">腾讯 Tencent (GCJ-02)</button>
+  <button data-pane="tianditu">天地图 TianDiTu (WGS-84)</button>
+  <button data-pane="baidu">百度 Baidu (BD-09)</button>
+</div>
+
+<div class="bar">
+  <span class="bar-label">天地图 Key:</span>
+  <input id="tiandituKey" type="text" placeholder="在此输入你申请的天地图key" />
+  <button id="applyKeyBtn">应用Key</button>
+</div>
+
+<div class="bar">
+  <span class="bar-label">测试坐标(纬度,经度):</span>
+  <input id="coordInput" type="text" placeholder="例如: 39.9087,116.3975" value="39.9087,116.3975" />
+  <span class="bar-label">坐标系:</span>
+  <select id="crsSelect">
+    <option value="wgs84">WGS-84 (GPS/Google Maps/天地图原生)</option>
+    <option value="gcj02">GCJ-02 (高德/腾讯原生)</option>
+    <option value="bd09">BD-09 (百度原生)</option>
+  </select>
+  <button id="addMarkerBtn">在四个地图上打点</button>
+  <button id="probeZoomBtn">探测各图源最高可用瓦片级别</button>
+  <span id="coordMsg"></span>
+</div>
+
+<div id="probeResult" class="bar" style="display:none; font-size:12px; gap:16px;"></div>
+
+<div id="mapWrap">
+  <div id="amap" class="mapPane active"></div>
+  <div id="tencent" class="mapPane"></div>
+  <div id="tianditu" class="mapPane"></div>
+  <div id="baidu" class="mapPane"></div>
+</div>
+
+<script src="../vendor/leaflet/leaflet.min.js"></script>
+<!-- 百度地图需要 proj4 + proj4leaflet 做精确坐标投影，必须在 Leaflet.ChinaTiles.js 之前引入 -->
+<script src="../vendor/proj4/proj4.js"></script>
+<script src="../vendor/proj4leaflet/proj4leaflet.js"></script>
+<script src="../src/Leaflet.ChinaTiles.js"></script>
+<script>
+(function () {
+  // ==================================================================
+  // 全局配置
+  // ==================================================================
+  var DEFAULT_CENTER_WGS84 = { lng: 116.3975, lat: 39.9087 };
+  var ZOOM = 16;
+
+  // 四个地图实例和标记点的引用，key 对应 tab 的 data-pane 属性
+  var maps = { amap: null, tencent: null, tianditu: null, baidu: null };
+  var markers = { amap: null, tencent: null, tianditu: null, baidu: null };
+
+  // ==================================================================
+  // 工具函数
+  // ==================================================================
+
+  /**
+   * 在地图容器右上角添加一个半透明状态指示框
+   * 用于显示瓦片加载成功/失败计数等实时状态
+   */
+  function addStatusBox(container, text) {
+    var box = document.createElement('div');
+    box.className = 'status-box';
+    box.style.cssText = 'position:absolute;z-index:1000;top:8px;right:8px;background:rgba(0,0,0,0.7);color:#fff;padding:6px 10px;font-size:12px;border-radius:4px;max-width:280px;';
+    box.textContent = text;
+    container.appendChild(box);
+    return box;
+  }
+
+  // ==================================================================
+  // 1. 初始化四个地图
+  //
+  //    关键点:
+  //    - 高德/腾讯/天地图使用标准 L.CRS.EPSG3857 (Web 墨卡托)
+  //    - 百度使用 L.CRS.Baidu (BD-09 椭球 + 专用投影，由 Leaflet.ChinaTiles.js 注册)
+  //    - 初始化时用默认坐标 (WGS-84) 做一次坐标系换算，
+  //      保证各地图的中心点对应的是同一个实际地理位置
+  //    - 每个地图独立添加 L.Control.ZoomIndicator，方便观察缩放级别
+  // ==================================================================
+
+  // 将默认的 WGS-84 中心点换算为 GCJ-02 和 BD-09，供各地图初始化使用
+  var initGcj02 = L.ChinaCRSTransform.wgs84ToGcj02(DEFAULT_CENTER_WGS84.lng, DEFAULT_CENTER_WGS84.lat);
+  var initBd09 = L.ChinaCRSTransform.wgs84ToBd09(DEFAULT_CENTER_WGS84.lng, DEFAULT_CENTER_WGS84.lat);
+
+  /**
+   * 初始化高德地图
+   * CRS: EPSG3857 (标准 Web 墨卡托)
+   * 坐标: GCJ-02
+   */
+  function initAMap() {
+    var map = L.map('amap', { crs: L.CRS.EPSG3857, maxZoom: 20 }).setView([initGcj02.lat, initGcj02.lng], ZOOM);
+    var status = addStatusBox(document.getElementById('amap'), '加载中...');
+    // 添加缩放级别显示控件（左上角），方便调试 maxNativeZoom
+    L.control.zoomIndicator().addTo(map);
+    var layer = L.tileLayer.chinaProvider('AMap.Normal', { maxZoom: 20 });
+    var loaded = 0, errored = 0;
+    // tileload: 单个瓦片加载成功时触发（无论是否来自缓存）
+    layer.on('tileload', function () { loaded++; status.textContent = '瓦片加载正常 (' + loaded + ')'; });
+    // tileerror: 单个瓦片加载失败时触发 (HTTP 4xx/5xx、网络错误等)
+    layer.on('tileerror', function () { errored++; status.textContent = '瓦片加载失败 x' + errored; });
+    layer.addTo(map);
+    maps.amap = map;
+  }
+
+  /**
+   * 初始化腾讯地图
+   * CRS: EPSG3857
+   * 坐标: GCJ-02 (与高德相同)
+   * 特殊: tms: true (Y 轴翻转——腾讯使用 TMS 瓦片编号，不同于标准 XYZ)
+   */
+  function initTencent() {
+    var map = L.map('tencent', { crs: L.CRS.EPSG3857, maxZoom: 20 }).setView([initGcj02.lat, initGcj02.lng], ZOOM);
+    var status = addStatusBox(document.getElementById('tencent'), '加载中...');
+    L.control.zoomIndicator().addTo(map);
+    var layer = L.tileLayer.chinaProvider('Tencent.Normal', { maxZoom: 20 });
+    var loaded = 0, errored = 0;
+    layer.on('tileload', function () { loaded++; status.textContent = '瓦片加载正常 (' + loaded + ')'; });
+    layer.on('tileerror', function () { errored++; status.textContent = '瓦片加载失败 x' + errored; });
+    layer.addTo(map);
+    maps.tencent = map;
+  }
+
+  /**
+   * 初始化天地图
+   * CRS: EPSG3857
+   * 坐标: WGS-84
+   * 特殊: requiresKey (必须传入 key，否则直接显示提示文字)
+   *
+   * 注意: 每次调用都会清除容器内容并重建 (因为 key 变更时需要完全重建)
+   */
+  function initTianDiTu(key) {
+    var container = document.getElementById('tianditu');
+    container.innerHTML = '';
+    if (!key) {
+      // 无 key 时显示提示，不创建地图实例
+      container.innerHTML = '<div style="padding:20px;color:#888;">请先在上方输入天地图 key，然后点击"应用Key"</div>';
+      maps.tianditu = null;
+      return;
+    }
+
+    var map = L.map('tianditu', { crs: L.CRS.EPSG3857 }).setView([DEFAULT_CENTER_WGS84.lat, DEFAULT_CENTER_WGS84.lng], ZOOM);
+    var status = addStatusBox(container, '加载中...');
+    L.control.zoomIndicator().addTo(map);
+    var loaded = 0, errored = 0;
+
+    // 天地图需要底图 + 注记两层叠加
+    var base = L.tileLayer.chinaProvider('TianDiTu.Normal.Map', { key: key });
+    var anno = L.tileLayer.chinaProvider('TianDiTu.Normal.Annotion', { key: key });
+
+    base.on('tileload', function () { loaded++; status.textContent = '底图瓦片正常 (' + loaded + ')'; });
+    base.on('tileerror', function () { errored++; status.textContent = '底图瓦片失败 x' + errored + ' (检查key是否有效)'; });
+
+    base.addTo(map);
+    anno.addTo(map);
+
+    maps.tianditu = map;
+
+    // 如果用户先打了点后填的 key，这里自动补打之前待打的标记
+    // (__pendingMarker 在 handleAddMarker 中设置)
+    if (window.__pendingMarker) {
+      placeMarkerOnMap('tianditu', window.__pendingMarker.tianditu);
+    }
+  }
+
+  /**
+   * 初始化百度地图
+   * CRS: L.CRS.Baidu (BD-09 墨卡托投影——由 Leaflet.ChinaTiles.js 第 1 节注册)
+   * 坐标: BD-09
+   * 特殊: tms: true (TMS 瓦片编号)
+   *
+   * 前置条件: 必须在 <script> 中先引入 proj4.js + proj4leaflet.js，
+   *           否则 L.CRS.Baidu 不会被注册，地图会报错。
+   */
+  function initBaidu() {
+    var map = L.map('baidu', { crs: L.CRS.Baidu }).setView([initBd09.lat, initBd09.lng], ZOOM);
+    var status = addStatusBox(document.getElementById('baidu'), '加载中...');
+    L.control.zoomIndicator().addTo(map);
+    var layer = L.tileLayer.chinaProvider('Baidu.Normal');
+    var loaded = 0, errored = 0;
+    layer.on('tileload', function () { loaded++; status.textContent = '瓦片加载正常 (' + loaded + ')'; });
+    layer.on('tileerror', function () { errored++; status.textContent = '瓦片加载失败 x' + errored; });
+    layer.addTo(map);
+    maps.baidu = map;
+  }
+
+  // ==================================================================
+  // 2. Tab 切换
+  //
+  //    切换时仅改变 CSS 的显示/隐藏，不会销毁地图实例。
+  //    Leaflet 在隐藏容器中初始化时会认为容器尺寸为 0，
+  //    因此每次切到可见状态后需要调用 invalidateSize() 让 Leaflet
+  //    重新读取容器尺寸并调整瓦片加载范围。
+  //    使用 whenReady 而不是 setTimeout 可以更可靠地保证在
+  //    Leaflet 完成当前渲染周期后执行，避免竞态。
+  // ==================================================================
+  var tabButtons = document.querySelectorAll('#tabs button');
+  var panes = document.querySelectorAll('.mapPane');
+
+  tabButtons.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      // 切换 tab 按钮的 active 样式
+      tabButtons.forEach(function (b) { b.classList.remove('active'); });
+      panes.forEach(function (p) { p.classList.remove('active'); });
+      btn.classList.add('active');
+      var paneId = btn.getAttribute('data-pane');
+      document.getElementById(paneId).classList.add('active');
+
+      // 通知 Leaflet 容器尺寸已变化
+      var m = maps[paneId];
+      if (m) {
+        // 优先使用 whenReady (Leaflet 1.6+), 降级到 setTimeout
+        if (typeof m.whenReady === 'function') {
+          m.whenReady(function () { m.invalidateSize(); });
+        } else {
+          setTimeout(function () { m.invalidateSize(); }, 100);
+        }
+      }
+    });
+  });
+
+  // 天地图 Key 应用按钮
+  // 每次点击会销毁旧地图实例，用新 key 重建
+  document.getElementById('applyKeyBtn').addEventListener('click', function () {
+    var key = document.getElementById('tiandituKey').value.trim();
+    if (maps.tianditu) {
+      maps.tianditu.remove();
+      maps.tianditu = null;
+    }
+    initTianDiTu(key);
+  });
+
+  // ==================================================================
+  // 3. 坐标输入 + 跨图打点逻辑
+  //
+  //    流程:
+  //    1. 用户输入坐标 + 选择坐标系
+  //    2. 根据用户选择的源坐标系，自动换算为另外两种坐标系
+  //       (例如输入 GCJ-02 → 算出 WGS-84 和 BD-09)
+  //    3. 在四张地图上分别用各自原生坐标打点
+  //       - 高德/腾讯: GCJ-02
+  //       - 天地图:    WGS-84
+  //       - 百度:      BD-09
+  //    4. 如果四张图上的点都落在了同一个实际地理位置，
+  //       则坐标系换算正确；如果有偏差则说明转换存在误差。
+  // ==================================================================
+
+  /**
+   * 在指定地图上放置（或更新）一个标记点，并自动将地图视图移到该点
+   * @param {String} key - 地图标识 ('amap' | 'tencent' | 'tianditu' | 'baidu')
+   * @param {Object} latlngObj - { lng, lat, label } (label 用于 popup 显示)
+   */
+  function placeMarkerOnMap(key, latlngObj) {
+    var map = maps[key];
+    if (!map) return; // 天地图 key 还没填时跳过，填 key 后由 __pendingMarker 自动补打
+    // 先移除旧标记（同一地图上只保留一个标记点）
+    if (markers[key]) {
+      map.removeLayer(markers[key]);
+    }
+    var latlng = [latlngObj.lat, latlngObj.lng];
+    markers[key] = L.marker(latlng).addTo(map).bindPopup(
+      latlngObj.label + '<br>' + latlngObj.lng.toFixed(7) + ', ' + latlngObj.lat.toFixed(7)
+    ).openPopup();
+    // 如果当前缩放级别太小，自动放大到 16 级以便看清标记
+    map.setView(latlng, map.getZoom() < 15 ? 16 : map.getZoom());
+  }
+
+  /**
+   * 解析用户输入的坐标+坐标系，换算为所有三种坐标系
+   * @returns {Object|null} { gcj02, wgs84, bd09, srcCrs } 或 null (格式错误)
+   */
+  function readCoordInput() {
+    var raw = document.getElementById('coordInput').value.trim();
+    var parts = raw.split(',').map(function (s) { return s.trim(); });
+    if (parts.length !== 2 || isNaN(parseFloat(parts[0])) || isNaN(parseFloat(parts[1]))) {
+      return null;
+    }
+    var lat = parseFloat(parts[0]);
+    var lng = parseFloat(parts[1]);
+    var srcCrs = document.getElementById('crsSelect').value;
+
+    var gcj02, wgs84, bd09;
+
+    // 根据用户选择的源坐标系，换算出另外两种
+    if (srcCrs === 'wgs84') {
+      wgs84 = { lng: lng, lat: lat };
+      gcj02 = L.ChinaCRSTransform.wgs84ToGcj02(lng, lat);
+      bd09 = L.ChinaCRSTransform.wgs84ToBd09(lng, lat);
+    } else if (srcCrs === 'gcj02') {
+      gcj02 = { lng: lng, lat: lat };
+      wgs84 = L.ChinaCRSTransform.gcj02ToWgs84(lng, lat);
+      bd09 = L.ChinaCRSTransform.gcj02ToBd09(lng, lat);
+    } else {
+      // srcCrs === 'bd09'
+      bd09 = { lng: lng, lat: lat };
+      gcj02 = L.ChinaCRSTransform.bd09ToGcj02(lng, lat);
+      wgs84 = L.ChinaCRSTransform.bd09ToWgs84(lng, lat);
+    }
+    return { gcj02: gcj02, wgs84: wgs84, bd09: bd09, srcCrs: srcCrs };
+  }
+
+  /**
+   * 打点按钮的点击处理: 解析输入 → 换算坐标 → 四图打点
+   */
+  function handleAddMarker() {
+    var msgBox = document.getElementById('coordMsg');
+    msgBox.textContent = '';
+
+    var coords = readCoordInput();
+    if (!coords) {
+      msgBox.textContent = '格式错误，请输入: 纬度,经度 (例如 39.9087,116.3975)';
+      return;
+    }
+    var gcj02 = coords.gcj02, wgs84 = coords.wgs84, bd09 = coords.bd09;
+
+    // 输出换算结果到 console，方便调试
+    console.log('=== 跨图打点 ===');
+    console.log('输入坐标系:', coords.srcCrs);
+    console.log('WGS-84 (天地图用):', wgs84.lng, wgs84.lat);
+    console.log('GCJ-02 (高德/腾讯用):', gcj02.lng, gcj02.lat);
+    console.log('BD-09  (百度用):', bd09.lng, bd09.lat);
+
+    // 构造待打点数据: 每个地图用其原生坐标系
+    var pending = {
+      amap: { lng: gcj02.lng, lat: gcj02.lat, label: 'GCJ-02 (高德)' },
+      tencent: { lng: gcj02.lng, lat: gcj02.lat, label: 'GCJ-02 (腾讯)' },
+      tianditu: { lng: wgs84.lng, lat: wgs84.lat, label: 'WGS-84 (天地图)' },
+      baidu: { lng: bd09.lng, lat: bd09.lat, label: 'BD-09 (百度)' }
+    };
+
+    // 保存待打数据: 天地图如果还没填 key，填 key 后会自动补打
+    window.__pendingMarker = pending;
+
+    placeMarkerOnMap('amap', pending.amap);
+    placeMarkerOnMap('tencent', pending.tencent);
+    placeMarkerOnMap('tianditu', pending.tianditu);
+    placeMarkerOnMap('baidu', pending.baidu);
+
+    if (!maps.tianditu) {
+      msgBox.textContent = '天地图还没填 key，填 key 后会自动补打这个点';
+    }
+  }
+
+  // 绑定事件: 按钮点击 或 输入框回车
+  document.getElementById('addMarkerBtn').addEventListener('click', handleAddMarker);
+  document.getElementById('coordInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') handleAddMarker();
+  });
+
+  // ==================================================================
+  // 4. 瓦片级别探测: 逐级探测各图源在指定坐标点上能加载到第几级
+  //
+  //    核心逻辑已封装在 Leaflet.ChinaTiles.js 的 L.ChinaTiles.probeZoom() 中，
+  //    这里只负责:
+  //      1. 准备各图源的探测参数 (坐标系、key、探测范围)
+  //      2. 并发执行所有探测任务
+  //      3. 渲染结果 (区分成功/失败/超时)
+  //
+  //    注意:
+  //    - 天地图的探测坐标必须是 WGS-84 (coords.wgs84)
+  //    - 高德/腾讯的探测坐标必须是 GCJ-02 (coords.gcj02)
+  //    - 百度的探测坐标必须是 BD-09 (coords.bd09)
+  //    - 地图实例的 CRS 必须匹配坐标系的 CRS，
+  //      否则 computeTileXY 投影计算出的瓦片编号不对，探测结果无效
+  // ==================================================================
+
+  /**
+   * 将单次探测结果格式化为展示用对象
+   * @param {String} name - 图源名称
+   * @param {Array<{z, ok, reason}>} results
+   * @returns {{name, maxOk, detail, hasTimeout}}
+   */
+  function renderProbeResult(name, results) {
+    var maxOk = L.ChinaTiles.getMaxOkZoom(results);
+    // 生成级别详情 (如: "15✓ 16✓ 17✗ 18✗⏱ 19✗ 20✗")
+    var detailParts = results.map(function (r) {
+      if (r.ok) return '<span class="probe-ok">' + r.z + '✓</span>';
+      if (r.reason === 'timeout') return '<span class="probe-timeout">' + r.z + '✗⏱</span>';
+      return '<span class="probe-fail">' + r.z + '✗</span>';
+    });
+    var hasTimeout = results.some(function (r) { return !r.ok && r.reason === 'timeout'; });
+    return {
+      name: name,
+      maxOk: maxOk,
+      detail: detailParts.join(' '),
+      hasTimeout: hasTimeout
+    };
+  }
+
+  /**
+   * 探测按钮的点击处理: 读取坐标 → 并发探测 → 渲染结果
+   */
+  function runZoomProbe() {
+    var coords = readCoordInput();
+    var msgBox = document.getElementById('coordMsg');
+    msgBox.textContent = '';
+
+    if (!coords) {
+      msgBox.textContent = '格式错误，请输入: 纬度,经度';
+      return;
+    }
+
+    var resultBox = document.getElementById('probeResult');
+    resultBox.style.display = 'flex';
+    resultBox.innerHTML = '<span class="bar-label">探测中，请稍候...</span>';
+
+    var minZ = 15, maxZ = 20;
+    var tiandituKey = document.getElementById('tiandituKey').value.trim();
+
+    // 并发探测任务 (高德、腾讯、百度始终可用)
+    var tasks = [
+      // 高德: 需要 GCJ-02 坐标 + EPSG3857 地图实例
+      L.ChinaTiles.probeZoom(maps.amap, coords.gcj02, 'AMap.Normal', {}, minZ, maxZ)
+        .then(function (r) { return renderProbeResult('高德', r); }),
+      // 腾讯: 需要 GCJ-02 坐标 + EPSG3857 地图实例
+      L.ChinaTiles.probeZoom(maps.tencent, coords.gcj02, 'Tencent.Normal', {}, minZ, maxZ)
+        .then(function (r) { return renderProbeResult('腾讯', r); }),
+      // 百度: 需要 BD-09 坐标 + L.CRS.Baidu 地图实例
+      L.ChinaTiles.probeZoom(maps.baidu, coords.bd09, 'Baidu.Normal', {}, minZ, maxZ)
+        .then(function (r) { return renderProbeResult('百度', r); })
+    ];
+
+    // 天地图: 仅当用户填了 key 时探测
+    if (tiandituKey) {
+      // 天地图需要 WGS-84 坐标 + EPSG3857 地图实例
+      // 如果天地图 key 尚未应用 (maps.tianditu 为 null)，
+      // 则用 maps.amap 代替作为投影计算的地图实例(同为 EPSG3857 CRS)
+      var tdMap = maps.tianditu || maps.amap;
+      tasks.push(
+        L.ChinaTiles.probeZoom(tdMap, coords.wgs84, 'TianDiTu.Normal.Map', { key: tiandituKey }, minZ, Math.min(maxZ, 18))
+          .then(function (r) { return renderProbeResult('天地图', r); })
+      );
+    }
+
+    // 收集所有探测结果并渲染
+    Promise.all(tasks).then(function (allResults) {
+      var html = allResults.map(function (r) {
+        var maxOkText;
+        if (r.maxOk !== null) {
+          maxOkText = '最高可用: <b>' + r.maxOk + '</b> 级';
+        } else {
+          maxOkText = '<span style="color:#e74c3c;">该范围内全部失败</span>';
+        }
+        // 如果有超时项，额外提醒
+        var timeoutHint = r.hasTimeout ? ' <span class="probe-result-item hint">(含超时)</span>' : '';
+        return '<div class="probe-result-item"><b>' + r.name + '</b>: ' + maxOkText + timeoutHint +
+          '<br><span class="detail">' + r.detail + '</span></div>';
+      }).join('');
+
+      // 附加说明
+      var footer = '<div class="probe-result-item" style="max-width:500px;">' +
+        '<span class="hint">' +
+        '图例: <span class="probe-ok">✓</span>=瓦片加载成功 ' +
+        '<span class="probe-fail">✗</span>=失败(404/网络错误) ' +
+        '<span class="probe-timeout">✗⏱</span>=超时(可能网络慢或无此级别)<br>' +
+        '注意: 部分图商在无数据级别返回空白占位图(HTTP 200)而非真404，' +
+        '此探测无法区分，建议目视复核最高可用级别。' +
+        '可配合每个地图左上角缩放级别显示进行对照。</span></div>';
+      resultBox.innerHTML = html + footer;
+
+      console.log('=== 瓦片级别探测 ===');
+      console.log('探测坐标:', coords);
+      console.table(allResults);
+    });
+  }
+
+  document.getElementById('probeZoomBtn').addEventListener('click', runZoomProbe);
+
+  // ==================================================================
+  // 5. 启动: 初始化四个地图 (天地图先以无 key 状态占位)
+  // ==================================================================
+  initAMap();
+  initTencent();
+  initTianDiTu('');
+  initBaidu();
+
+})();
+</script>
+
+</body>
+</html>

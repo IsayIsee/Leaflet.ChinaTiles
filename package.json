@@ -1,0 +1,34 @@
+{
+  "name": "leaflet-chinatiles",
+  "version": "1.0.0",
+  "private": true,
+  "description": "一个精简、可自维护的 Leaflet 中国地图瓦片源插件，支持高德、腾讯、天地图、百度地图",
+  "main": "src/Leaflet.ChinaTiles.js",
+  "files": [
+    "src",
+    "vendor",
+    "examples",
+    "docs",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "serve": "python3 -m http.server 8080",
+    "start": "python3 -m http.server 8080"
+  },
+  "keywords": [
+    "leaflet",
+    "china",
+    "tiles",
+    "amap",
+    "tencent",
+    "tianditu",
+    "baidu",
+    "gcj02",
+    "bd09",
+    "wgs84"
+  ],
+  "license": "AGPL-3.0-only",
+  "author": "Zhan Kui <solin.zhan@gmail.com>"
+}
