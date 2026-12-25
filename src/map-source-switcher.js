@@ -175,8 +175,13 @@
                 this._layer = src.createLayer();
                 this._pendingBaiduInit = true;
                 var self = this;
-                setTimeout(function() {
-                    if (self._pendingBaiduInit) { self._pendingBaiduInit = false; self._rebuildMap(self._activeKey); }
+                var initKey = this._activeKey;
+                this._pendingBaiduTimer = setTimeout(function() {
+                    self._pendingBaiduTimer = null;
+                    if (self._pendingBaiduInit && self._activeKey === initKey) {
+                        self._pendingBaiduInit = false;
+                        self._rebuildMap(initKey);
+                    }
                 }, 0);
             } else if (src) {
                 this._layer = src.createLayer();
@@ -194,8 +199,17 @@
             var src = this._getSource(key);
             if (!src) return;
 
+            var wasPendingBaidu = !!this._pendingBaiduInit;
+            if (wasPendingBaidu) {
+                this._pendingBaiduInit = false;
+                if (this._pendingBaiduTimer) {
+                    clearTimeout(this._pendingBaiduTimer);
+                    this._pendingBaiduTimer = null;
+                }
+            }
+
             var prevSrc = this._getSource(this._activeKey);
-            var wasBaidu = prevSrc && prevSrc.isBaidu;
+            var wasBaidu = !wasPendingBaidu && prevSrc && prevSrc.isBaidu;
             var isBaidu  = src.isBaidu;
 
             if (wasBaidu || isBaidu) {
@@ -203,20 +217,22 @@
                 this._rebuildMap(key);
             } else {
                 // 高德/腾讯/天地图都使用 EPSG:3857，只需换瓦片图层 + 通知模板重绘
-                var self = this, oldLayer = this._layer, newLayer;
-                try { newLayer = src.createLayer(); } catch(e) { console.error('[MapSourceSwitcher]', e); return; }
+                var oldLayer = this._layer, newLayer;
+                try { newLayer = src.createLayer(); } catch(e) {
+                    console.error('[MapSourceSwitcher]', e);
+                    if (this._select) this._select.value = this._activeKey;
+                    return;
+                }
                 this._activeKey = key;
                 localStorage.setItem(STORAGE_KEY, key);
                 if (this._select) this._select.value = key;
-                setTimeout(function() {
-                    if (oldLayer) self._map.removeLayer(oldLayer);
-                    self._layer = newLayer;
-                    self._layer.addTo(self._map);
-                    // 通知模板：坐标系变化，需要重新转换 marker/折线坐标
-                    if (typeof self.options.onSourceChange === 'function') {
-                        self.options.onSourceChange(self._map);
-                    }
-                }, 0);
+                if (oldLayer) this._map.removeLayer(oldLayer);
+                this._layer = newLayer;
+                this._layer.addTo(this._map);
+                // 通知模板：坐标系变化，需要重新转换 marker/折线坐标
+                if (typeof this.options.onSourceChange === 'function') {
+                    this.options.onSourceChange(this._map);
+                }
             }
         },
 
