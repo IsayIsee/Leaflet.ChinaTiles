@@ -904,9 +904,18 @@
                             'position:absolute;left:' + (pxPt.x - 4) + 'px;top:' + (pxPt.y - 4) + 'px;' +
                             'width:8px;height:8px;line-height:0;pointer-events:none;' +
                             'transform:rotate(' + angle + 'deg);transform-origin:center center;';
-                        div.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="-4 -4 8 8">' +
-                            '<polygon points="4,0 -3,-3 -3,3" fill="' + opts.color + '" ' +
-                            'stroke="rgba(0,0,0,0.35)" stroke-width="0.6" stroke-linejoin="round"/></svg>';
+                        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                        svg.setAttribute('width', '8');
+                        svg.setAttribute('height', '8');
+                        svg.setAttribute('viewBox', '-4 -4 8 8');
+                        var polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+                        polygon.setAttribute('points', '4,0 -3,-3 -3,3');
+                        polygon.setAttribute('fill', opts.color);
+                        polygon.setAttribute('stroke', 'rgba(0,0,0,0.35)');
+                        polygon.setAttribute('stroke-width', '0.6');
+                        polygon.setAttribute('stroke-linejoin', 'round');
+                        svg.appendChild(polygon);
+                        div.appendChild(svg);
                         frag.appendChild(div);
                         accumulated += iv;
                     }
