@@ -1,5 +1,51 @@
 # 修改日志
 
+本项目修改日志。历史条目整理自开发过程文档。
+
+## 2026-12-25
+
+### chore: 项目结构整理
+
+- 从开发目录整理为独立项目：源码移至 `src/`，第三方运行依赖本地化至 `vendor/`，示例页移至 `examples/`，ADR 移至 `docs/adr/`
+- 新增 `README.md`（补充目录结构、地图源切换控件、文档与许可章节）、`LICENSE`（GNU AGPL-3.0）、`package.json`、`.gitignore`、`.editorconfig`
+- 重建示例页 `examples/index.html`，改为引用本地 `vendor/` 与 `src/` 资源
+- 补充 `vendor/leaflet/leaflet.css` 及图标资源，示例页可完全离线运行
+- 公开前脱敏：移除公司标识、内部接口路径与 ADR 中的业务敏感信息，示例坐标改为中性坐标，补充第三方库许可文本
+- README 新增商业授权联系方式说明（商业授权协议由双方线下签署，不在仓库内公开）
+- 发布前审查修正：同步源码注释与实现（箭头工具返回值、CoordHelper 示例参数），补充源码 AGPL 版权声明头，修正 ADR 过时表述
+
+## 2026-07-31
+
+### docs: README 重构与安全说明补充
+
+- 补充 `L.polylineDecorator` 方向箭头绘制工具、`L.CRSCoordHelper` 坐标系转换辅助函数、`map-source-switcher.js` 切换控件文档
+
+### feat: 坐标系转换辅助函数
+
+- 新增 `L.CRSCoordHelper`：根据 `sourceSwitcher.getActiveKey()` 自动选择 GCJ-02 / WGS-84 → 当前地图 CRS 的转换
+
+### feat: 方向箭头绘制工具
+
+- 新增 `L.polylineDecorator(polyline, pathPoints, options)`：沿折线均匀绘制 SVG 方向箭头，支持颜色、pane、间距等选项
+
+### feat: 地图源切换控件
+
+- 新增 `map-source-switcher.js`：左上角下拉菜单切换高德/腾讯/天地图/百度，`localStorage` 持久化
+- 百度 ↔ 非百度切换时自动重建地图实例（`L.CRS.Baidu` ↔ `L.CRS.EPSG3857`）并转换视野中心坐标
+- 支持 `tiandituKeyLoader` 运行时获取天地图 key
+
+## 2026-07-13
+
+### docs: 新增 ADR-001
+
+- 记录 GPS 模块从高德 AMap 迁移到 Leaflet + ChinaTiles 的背景、决策、后果与影响范围
+
+## 2026-07-10
+
+### feat: 多地图源对比测试页
+
+- 四图（高德/腾讯/天地图/百度）Tab 切换、跨图源坐标打点、瓦片级别探测结果展示
+
 ## 2026-07-09
 
 ### feat: 天地图 key 安全防护
@@ -17,10 +63,9 @@
 
 ### fix: gcj02ToWgs84 精度提升
 
-将 GCJ-02 → WGS-84 逆转换从单次近似改为两次迭代逼近：
+将 GCJ-02 → WGS-84 逆转换从单次近似改为多次迭代逼近：
 
-- 第 1 次迭代：用正向公式算出偏移量，反推近似 WGS-84 值
-- 第 2 次迭代：将近似值代入正向公式再算偏移量，取两次平均收敛
+- 用正向公式算出偏移量，反推近似 WGS-84 值，反复迭代收敛
 - 国内区域精度从 ~5-10 米提升到 ~1-2 米
 
 ### perf: resolutions 计算优化
@@ -62,3 +107,11 @@
 
 Options 章节新增 `keyLoader` 安全用法示例和安全说明，
 补充 key 传输层限制说明。
+
+### feat: 腾讯地图支持
+
+- 新增 `Tencent.Normal` provider（GCJ-02 + TMS 编号，`tms: true`）
+
+### feat: 百度地图支持
+
+- 新增 `L.CRS.Baidu`（懒加载，依赖 proj4 + proj4leaflet）与 `Baidu.Normal` provider

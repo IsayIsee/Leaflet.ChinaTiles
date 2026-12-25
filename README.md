@@ -4,22 +4,45 @@
 
 与 [Leaflet.ChineseTmsProviders](https://github.com/htoooth/Leaflet.ChineseTmsProviders) 相比，本插件除了提供开箱即用的瓦片源配置外，还内置了坐标系转换工具（BD-09 / GCJ-02 / WGS-84 互转）、瓦片级别探测工具和缩放级别显示控件，方便在国内多图商坐标系之间做定位对比和调试。
 
+## 目录结构
+
+```
+Leaflet.ChinaTiles/
+├── src/                       # 插件源码
+│   ├── Leaflet.ChinaTiles.js  # 核心插件（瓦片源、CRS、坐标转换、探测、控件）
+│   └── map-source-switcher.js # 地图源切换控件
+├── vendor/                    # 本地化的第三方运行依赖（见 vendor/README.md）
+│   ├── leaflet/               # Leaflet 1.9.4（js / css / images）
+│   ├── proj4/                 # Proj4js 2.9.0
+│   └── proj4leaflet/          # Proj4Leaflet 1.0.2
+├── examples/
+│   └── index.html             # 四图源对比示例页
+├── docs/
+│   └── adr/                   # 架构决策记录
+│       └── ADR-001-gps-leaflet-migration.md
+├── CHANGELOG.md               # 修改日志
+├── LICENSE                    # GNU AGPL v3.0 许可
+└── tmp/                       # 本地临时文件（不纳入版本管理）
+```
+
 ## Usage
 
-直接在 HTML 中通过 `<script>` 标签引入（未发布到 npm）：
+直接在 HTML 中通过 `<script>` 标签引入（未发布到 npm）。项目已把运行依赖本地化到 `vendor/`，离线或受限网络环境也可使用：
 
 ```html
 <!-- 先引入 Leaflet（>= 1.0） -->
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+<script src="vendor/leaflet/leaflet.min.js"></script>
 
 <!-- 百度地图需要 proj4 + proj4leaflet（不引入则只能使用高德/腾讯/天地图） -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4leaflet/1.0.2/proj4leaflet.js"></script>
+<script src="vendor/proj4/proj4.js"></script>
+<script src="vendor/proj4leaflet/proj4leaflet.js"></script>
 
 <!-- 最后引入本插件 -->
-<script src="Leaflet.ChinaTiles.js"></script>
+<script src="src/Leaflet.ChinaTiles.js"></script>
 ```
+
+> 也可以改为从 CDN 引入 Leaflet / proj4 / proj4leaflet，只要保证引入顺序正确即可。
 
 **基本调用方式：**
 
@@ -63,10 +86,10 @@ L.tileLayer.chinaProvider('TianDiTu.Normal.Annotion', {
 ### 百度地图（需要 proj4 + proj4leaflet + 专用 CRS）
 
 ```html
-<!-- 必须在 Leaflet.ChinaTiles.js 之前引入 proj4 和 proj4leaflet -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4leaflet/1.0.2/proj4leaflet.js"></script>
-<script src="Leaflet.ChinaTiles.js"></script>
+<!-- 必须在 src/Leaflet.ChinaTiles.js 之前引入 proj4 和 proj4leaflet -->
+<script src="vendor/proj4/proj4.js"></script>
+<script src="vendor/proj4leaflet/proj4leaflet.js"></script>
+<script src="src/Leaflet.ChinaTiles.js"></script>
 ```
 
 ```js
@@ -75,7 +98,13 @@ var map = L.map('map', { crs: L.CRS.Baidu }).setView([39.9, 116.4], 10);
 L.tileLayer.chinaProvider('Baidu.Normal').addTo(map);
 ```
 
-> 完整可运行的示例页面包含四图（高德/腾讯/天地图/百度）Tab 切换、坐标打点对比、瓦片级别探测等交互功能。
+> 完整可运行的示例页面见 [`examples/index.html`](examples/index.html)，包含四图（高德/腾讯/天地图/百度）Tab 切换、坐标打点对比、瓦片级别探测、缩放级别显示等交互功能。
+>
+> 本地运行方式（在项目根目录执行，然后访问 <http://localhost:8080/examples/>）：
+>
+> ```bash
+> python3 -m http.server 8080
+> ```
 
 <a name="providers"></a>
 ## Providers
@@ -201,6 +230,71 @@ L.control.zoomIndicator({ position: 'topleft' }).addTo(map);
 // 左上角显示: "当前缩放: 16 级"
 ```
 
+## 方向箭头绘制工具
+
+`L.polylineDecorator(polyline, pathPoints, options)` 沿折线路线均匀绘制方向箭头（▶），自动适应角度。用于轨迹页面的行进方向指示。
+
+```js
+// path_points 格式: [[lat, lng], [lat, lng], ...]
+var pl = L.polyline(path_points, { color: 'blue', weight: 6 }).addTo(map);
+var arrows = L.polylineDecorator(pl, path_points, {
+    color: '#fff',        // 箭头颜色，默认 #fff
+    pane: 'arrowPane',    // 可选自定义 pane（需先 map.createPane）
+    pixelInterval: 40     // 基准箭头间距（像素），默认 40，放大时自动增大间距
+});
+arrows.addTo(map);
+```
+
+> 注意：切换地图源（坐标系变化）时需要清除旧箭头并重新调用。
+
+## 坐标系转换辅助函数
+
+`L.CRSCoordHelper` 自动根据当前地图源选择正确的坐标转换，避免每个页面重复编写 `if (activeKey === 'Baidu') ... else if (activeKey === 'TianDiTu') ...` 样板代码。
+
+```js
+// 1. 注册 sourceSwitcher（必须，否则无法获知当前地图源）
+L.CRSCoordHelper.setSwitcher(sourceSwitcher);
+
+// 2. 后端 GCJ-02 → 当前地图 CRS（高德/腾讯直接返回，百度→BD-09，天地图→WGS-84）
+var c = L.CRSCoordHelper.gcj02(116.397, 39.908);
+L.marker([c.lat, c.lng]).addTo(map);
+
+// 3. 天地图 API 的 WGS-84 → 当前地图 CRS（天地图直接返回，其他→GCJ-02，百度→BD-09）
+var c = L.CRSCoordHelper.wgs84(116.391, 39.913);
+L.marker([c.lat, c.lng]).addTo(map);
+```
+
+> **关键**：`setSwitcher()` 必须在 sourceSwitcher 创建后立即调用，否则 `_activeKey` 为 null，百度和天地图的坐标转换会跳过，导致标记点偏移。切换地图源后 `sourceSwitcher.getActiveKey()` 已更新，无需重新注册。
+
+## 地图源切换控件
+
+`src/map-source-switcher.js` 提供左上角地图源下拉切换控件，支持高德 / 腾讯 / 天地图 / 百度，选择结果通过 `localStorage` 持久化。切换百度与其他图源时会自动重建地图实例（因 CRS 不同），并完成中心点坐标转换。
+
+需在 `Leaflet.ChinaTiles.js` 之后引入：
+
+```html
+<script src="src/Leaflet.ChinaTiles.js"></script>
+<script src="src/map-source-switcher.js"></script>
+```
+
+```js
+var switcher = L.control.mapSourceSwitcher({
+    // 天地图 key：直接传 tiandituKey，或通过 tiandituKeyLoader 运行时获取
+    tiandituKeyLoader: function (callback) {
+        fetch('/api/tianditu-key')
+            .then(function (r) { return r.text(); })
+            .then(function (k) { callback(k); });
+    },
+    onMapRecreate: function (newMap) { map = newMap; redraw(); },   // 百度 ↔ 非百度切换时回调（必重建 map）
+    onSourceChange: function (map) { redraw(); }                    // 非百度之间切换时回调（仅换图层）
+}).addTo(map);
+
+// 可选：让 L.CRSCoordHelper 感知当前地图源
+L.CRSCoordHelper.setSwitcher(switcher);
+```
+
+常用方法：`switchTo(key)`、`getActiveKey()`、`getMap()`、`toMapCoords(gcjLng, gcjLat)`（后端 GCJ-02 → 当前地图原生坐标）。
+
 ## Important Notes
 
 1. **高德 & 腾讯**：本插件直接调用其网页端内部瓦片地址，不经过官方开放平台 Key 鉴权。这不是官方支持的合规接入方式，存在被随时限制/封锁的风险。正式对外产品请改用各厂商官方 API。
@@ -209,6 +303,29 @@ L.control.zoomIndicator({ position: 'topleft' }).addTo(map);
 
 3. **自维护设计**：本插件将所有瓦片源配置集中在 `Providers` 对象中，如果接口地址发生变化，直接修改对应的 `url` 模板即可，无需等待第三方仓库更新。
 
+## 文档
+
+- [CHANGELOG.md](CHANGELOG.md) — 修改日志
+- [docs/adr/ADR-001-gps-leaflet-migration.md](docs/adr/ADR-001-gps-leaflet-migration.md) — GPS 模块从高德 AMap 迁移到 Leaflet + ChinaTiles 的架构决策记录
+- [vendor/README.md](vendor/README.md) — 第三方依赖版本与许可说明
+
+## License
+
+本项目采用 **GNU Affero General Public License v3.0（AGPL-3.0）** 许可，详见 [LICENSE](LICENSE)。
+
+- 允许个人、企业等以任何目的使用、修改和分发本项目（包括商业用途）；
+- 分发修改后的作品时，必须以 AGPL-3.0 开源其完整源码；
+- 通过网络向用户提供服务（如 SaaS、Web 服务）时，也必须向用户开放修改后的完整源码。
+
+> 若需要闭源商用或无法接受 AGPL 的源码公开义务，需另行取得版权所有者的**书面商业授权**（商业授权协议由双方线下签署，不在本仓库内提供）：
+>
+> - 联系人：Zhan Kui
+> - 邮箱：solin.zhan@gmail.com
+>
+> 未取得书面商业授权前，不得以闭源方式使用或分发本项目。商业授权仅覆盖本项目原创部分（`src/` 及文档）；`vendor/` 下的 Leaflet、Proj4js、Proj4Leaflet 仍遵循其各自的宽松型许可（BSD-2-Clause / MIT），闭源分发时保留其版权与许可声明即可，与商业授权不冲突。
+
 ## About
 
 本插件参考了 [htoooth/Leaflet.ChineseTmsProviders](https://github.com/htoooth/Leaflet.ChineseTmsProviders) 的 Provider 设计思路，在此基础上扩展了百度专用 CRS、坐标系转换、瓦片级别探测等国内多图商对比场景的实用工具。
+
+本项目为独立项目，与 Leaflet 官方项目无隶属或背书关系；"Leaflet" 名称仅用于说明本插件所依赖的基础库。
