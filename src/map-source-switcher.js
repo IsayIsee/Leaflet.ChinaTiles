@@ -67,6 +67,22 @@
         try { return typeof L.Proj !== 'undefined'; } catch(e) { return false; }
     }
 
+    function storageGet(key) {
+        try {
+            return (typeof localStorage !== 'undefined') ? localStorage.getItem(key) : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function storageSet(key, value) {
+        try {
+            if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+        } catch (e) {
+            // 隐私模式或存储被禁用时忽略写入失败
+        }
+    }
+
     function getCoordConverter(fromCrs, toCrs) {
         if (fromCrs === toCrs) return null;
         var T = L.ChinaCRSTransform;
@@ -131,7 +147,7 @@
             this._tiandituKeyLoader = this.options.tiandituKeyLoader || null;
             this._sources = buildSources(this._tiandituKey);
             this._layer = null;
-            var saved = localStorage.getItem(STORAGE_KEY);
+            var saved = storageGet(STORAGE_KEY);
             var validKeys = this._sources.map(function(s) { return s.key; });
             this._activeKey = (saved && validKeys.indexOf(saved) !== -1) ? saved : this._sources[0].key;
         },
@@ -158,7 +174,7 @@
                         self._sources = buildSources(loadedKey);
                         self._renderSelect();
                         // 如果用户没有选择过（localStorage 为空）或之前选的是天地图，切到天地图
-                        var saved = localStorage.getItem(STORAGE_KEY);
+                        var saved = storageGet(STORAGE_KEY);
                         if (!saved || saved === 'TianDiTu') {
                             self.switchTo('TianDiTu');
                         }
@@ -237,7 +253,7 @@
                     return;
                 }
                 this._activeKey = key;
-                localStorage.setItem(STORAGE_KEY, key);
+                storageSet(STORAGE_KEY, key);
                 if (this._select) this._select.value = key;
                 if (oldLayer) this._map.removeLayer(oldLayer);
                 this._layer = newLayer;
@@ -283,7 +299,7 @@
 
             this._map = newMap;
             this._activeKey = newKey;
-            localStorage.setItem(STORAGE_KEY, newKey);
+            storageSet(STORAGE_KEY, newKey);
             if (this._select) this._select.value = newKey;
 
             this._layer = newSrc.createLayer();
