@@ -79,6 +79,19 @@
         return null;
     }
 
+    function appendControlToCorner(map, controlContainer, position) {
+        var cornerClasses = {
+            topleft: 'leaflet-top leaflet-left',
+            topright: 'leaflet-top leaflet-right',
+            bottomleft: 'leaflet-bottom leaflet-left',
+            bottomright: 'leaflet-bottom leaflet-right'
+        };
+        var cls = cornerClasses[position] || cornerClasses.topleft;
+        var selector = '.' + cls.split(' ').join('.');
+        var corner = map.getContainer().querySelector(selector);
+        (corner || map.getContainer()).appendChild(controlContainer);
+    }
+
     function buildSources(tiandituKey) {
         var list = [];
         // 天地图优先（无需 key 时不出现）
@@ -252,13 +265,20 @@
             var convert = getCoordConverter(oldCrs, newCrs) || function(l, a) { return {lng:l, lat:a}; };
             var center = convert(oldCenter.lng, oldCenter.lat);
 
+            // 保留原地图配置项（minZoom / maxZoom / zoomControl / maxBounds 等），
+            // 覆盖与新视图、坐标系相关的字段；不重新添加旧图层和旧 renderer
+            var mapOpts = L.extend({}, oldMap.options);
+            mapOpts.zoom = oldZoom;
+            mapOpts.center = [center.lat, center.lng];
+            mapOpts.crs = newSrc.isBaidu ? L.CRS.Baidu : L.CRS.EPSG3857;
+            delete mapOpts.layers;
+            delete mapOpts.renderer;
+
             // 销毁旧地图（及其上所有 layers）
             if (this._layer) oldMap.removeLayer(this._layer);
             oldMap.remove();
 
             // 创建新地图
-            var mapOpts = { zoom: oldZoom, center: [center.lat, center.lng], zoomControl: false };
-            if (newSrc.isBaidu) mapOpts.crs = L.CRS.Baidu;
             var newMap = L.map(container, mapOpts);
 
             this._map = newMap;
@@ -270,7 +290,7 @@
             this._layer.addTo(newMap);
 
             if (controlContainer) {
-                newMap._controlCorners[this.options.position].appendChild(controlContainer);
+                appendControlToCorner(newMap, controlContainer, this.options.position);
             }
 
             // 触发模板重绘——全部 marker/折线基于原始 GCJ-02 + toMapCoords(newCrs)

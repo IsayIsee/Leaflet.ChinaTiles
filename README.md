@@ -297,6 +297,8 @@ L.CRSCoordHelper.setSwitcher(switcher);
 
 常用方法：`switchTo(key)`、`getActiveKey()`、`getMap()`、`toMapCoords(gcjLng, gcjLat)`（后端 GCJ-02 → 当前地图原生坐标）。
 
+> **注意**：在百度与其他图源之间切换时会重建地图实例（`L.CRS.Baidu` ↔ `L.CRS.EPSG3857`）。原地图配置项（`minZoom`、`maxZoom`、`zoomControl`、`maxBounds` 等）会尽量保留，默认缩放/版权控件会重新创建；但自定义图层和自定义控件不会自动迁移，请在 `onMapRecreate` 回调中重新添加，并重新绑定所需事件。
+
 ## Important Notes
 
 1. **高德 / 腾讯 / 百度**：本插件直接调用其网页端内部瓦片地址，不经过官方开放平台 Key / ak 鉴权。这不是官方支持的合规接入方式，存在被随时限制/封锁的风险，也可能违反各厂商的服务条款。正式对外产品请改用各厂商官方 API + Key（高德开放平台、腾讯位置服务、百度地图开放平台）。
