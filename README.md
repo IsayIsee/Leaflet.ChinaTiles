@@ -17,6 +17,10 @@ Leaflet.ChinaTiles/
 │   └── proj4leaflet/          # Proj4Leaflet 1.0.2
 ├── examples/
 │   └── index.html             # 四图源对比示例页
+├── tests/                     # 无头浏览器端到端测试（见 tests/README.md）
+│   ├── run_tests.py
+│   ├── plugin_test.html
+│   └── README.md
 ├── docs/
 │   └── adr/                   # 架构决策记录
 │       └── ADR-001-gps-leaflet-migration.md
@@ -307,9 +311,26 @@ L.CRSCoordHelper.setSwitcher(switcher);
 
 3. **自维护设计**：本插件将所有瓦片源配置集中在 `Providers` 对象中，如果接口地址发生变化，直接修改对应的 `url` 模板即可，无需等待第三方仓库更新。
 
+## 测试
+
+项目包含基于 Playwright + Chromium 无头浏览器的端到端测试，覆盖坐标转换、Provider/key 安全、地图源切换、方向箭头、探测工具和示例页，详见 [tests/README.md](tests/README.md)。
+
+```bash
+# 准备临时环境（tmp/ 已被 gitignore）
+uv venv tmp/.venv
+uv pip install --python tmp/.venv/bin/python playwright
+PLAYWRIGHT_BROWSERS_PATH="$PWD/tmp/.pw-browsers" tmp/.venv/bin/playwright install chromium
+
+# 运行测试
+PLAYWRIGHT_BROWSERS_PATH="$PWD/tmp/.pw-browsers" tmp/.venv/bin/python tests/run_tests.py
+```
+
+> 国内网络可使用 PyPI / Playwright 镜像，命令见 [tests/README.md](tests/README.md)。测试会拦截所有外部瓦片请求，不依赖真实图商网络和天地图 key。
+
 ## 文档
 
 - [CHANGELOG.md](CHANGELOG.md) — 修改日志
+- [tests/README.md](tests/README.md) — 测试说明
 - [docs/adr/ADR-001-gps-leaflet-migration.md](docs/adr/ADR-001-gps-leaflet-migration.md) — GPS 模块从高德 AMap 迁移到 Leaflet + ChinaTiles 的架构决策记录
 - [vendor/README.md](vendor/README.md) — 第三方依赖版本与许可说明
 
