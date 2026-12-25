@@ -257,7 +257,8 @@
     //        TileLayer 初始化后会把 options 暴露为 this.options，继而
     //        出现在 console.log(layer)、JSON.stringify(layer)、DevTools
     //        审查元素等场景。本插件使用 defineProperty 将 key 挂为
-    //        不可枚举、不可序列化的内部属性 _chinaKey，仅 URL 拼装时读取。
+    //        不可枚举、不可序列化的内部属性 _chinaKey；瓦片请求所需的
+    //        URL 仍保存在 layer._url 中（必然包含 key），无法避免。
     //
     //    (2) keyLoader — 运行时获取 key 的回调
     //        代替直接传 { key: '明文' }，可以传一个 keyLoader 函数:
@@ -270,12 +271,14 @@
     //            }
     //          }).addTo(map);
     //
-    //        keyLoader 在首次需要 key 时调用，结果被缓存到 _chinaKey。
+    //        keyLoader 在图层初始化时调用，结果被缓存到 _chinaKey，
+    //        重复回调时只采用第一次的有效 key。
     //        这样源码中不会出现明文 key，不容易被搜索引擎、代码仓库
     //        或复制粘贴泄露。
     //
-    //    (3) 错误/日志中不输出完整 key
-    //        报错信息只显示 key 的前 4 位和后 2 位，中间用 *** 替换。
+    //    (3) 脱敏副本
+    //        另存不可枚举的 _chinaKeyMasked（前 4 位 + *** + 后 2 位），
+    //        供调试/日志使用，不直接输出完整 key。
     // =========================================================
 
     /**
@@ -316,6 +319,8 @@
      * 同时存储 key 的脱敏版本 (如 "abcd***yz") 供调试/日志使用
      */
     function setKeySecurely(layer, key) {
+        // 属性为不可配置，重复设置会抛错；key 已存在时直接跳过
+        if (Object.prototype.hasOwnProperty.call(layer, '_chinaKey')) return;
         Object.defineProperty(layer, '_chinaKey', {
             value: key,
             enumerable: false,
@@ -393,12 +398,15 @@
             // 保存原始 URL 模板 (包含 {key} 占位符)，用于注入 key
             // 注意: 不能直接修改 providerConf.url，那是全局共享的引用
             var rawUrl = providerConf.url;
+            var keyLoaded = false;
             keyLoader(function (loadedKey) {
+                if (keyLoaded) return;
                 if (!loadedKey) {
                     console.error('[Leaflet.ChinaTiles] keyLoader 返回了空值,' +
                         ' 天地图瓦片将无法加载 (provider: ' + providerConf._name + ')');
                     return;
                 }
+                keyLoaded = true;
                 setKeySecurely(self, loadedKey);
                 // 更新图层自身的 URL 引用 (不污染全局 providerConf.url)
                 self._url = rawUrl.replace('{key}', loadedKey);

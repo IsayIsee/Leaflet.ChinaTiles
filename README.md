@@ -167,9 +167,9 @@ L.tileLayer.chinaProvider('TianDiTu.Normal.Map', {
 }).addTo(map);
 ```
 
-`keyLoader` 只在首次需要 key 时调用一次，结果缓存到图层内部不可枚举属性，后续瓦片请求直接复用。两个选项不能同时使用——传了 `key` 的优先级高于 `keyLoader`。
+`keyLoader` 在图层初始化时调用一次，结果缓存到图层内部不可枚举属性，后续瓦片请求直接复用；重复回调时仅采用第一次的有效 key。两个选项不能同时使用——传了 `key` 的优先级高于 `keyLoader`。
 
-> **安全说明**：天地图服务端要求 key 作为 URL 查询参数（`tk=xxx`）传输，浏览器 Network 面板中流量不可避免。本插件在代码层面做了三重防护：(1) key 不进入 `layer.options`，避免 `console.log` / `JSON.stringify` 泄露；(2) `keyLoader` 让 key 根本不出现在源码中；(3) 错误信息中只输出脱敏 key（如 `abcd***yz`）。
+> **安全说明**：天地图服务端要求 key 作为 URL 查询参数（`tk=xxx`）传输，浏览器 Network 面板以及图层内部的瓦片 URL（`layer._url`）中不可避免会包含 key。本插件在代码层面做了以下降低泄露风险的处理：(1) key 不进入 `layer.options`，降低配置被日志/序列化泄露的风险；(2) `keyLoader` 让 key 不出现在源码中，支持从后端按需获取；(3) 图层实例另存脱敏副本 `_chinaKeyMasked`（如 `abcd***yz`）供调试使用，不直接输出完整 key。
 
 ### 百度地图专用选项
 
