@@ -220,7 +220,7 @@
 
         _getSource: function(key) {
             for (var i = 0; i < this._sources.length; i++) { if (this._sources[i].key === key) return this._sources[i]; }
-            return this._sources[0];
+            return null;
         },
 
         switchTo: function (key) {
